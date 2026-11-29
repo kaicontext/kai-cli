@@ -295,6 +295,9 @@ type rcChallengeResult struct {
 	// Selection records the selection step's limits for this review; nil when
 	// it did not run.
 	Selection *rcSelectionRecord `json:"selection,omitempty"`
+	// CheckInput is what the check was given, saved only with
+	// KAI_REVIEW_SAVE_CHECK_INPUT on (review_commit_checkinput.go).
+	CheckInput *rcCheckInput `json:"checkInput,omitempty"`
 
 	// What the answer said about coverage and the verdict, kept so batches of
 	// one draft (rcChallengeBatches) can be reassembled into one review.

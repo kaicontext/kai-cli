@@ -1474,8 +1474,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		extra := append(append([]rcSource(nil), sw.Sources...), rcNpmChallengeSources(npmSrc)...)
 		extra = append(extra, rcRulesChallengeSources(changed)...)
-		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, rcChallengeSources(transcript), extra, rcConfiguredSandbox())
+		checkSources, sandbox := rcChallengeSources(transcript), rcConfiguredSandbox()
+		var checkInput *rcCheckInput
+		if rcSaveCheckInputOn() {
+			checkInput = rcNewCheckInput(publicationCtx, gateModel, raw, checkSources, extra, sandbox != nil, sw.Issues)
+		}
+		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox)
 		if err == nil {
+			res.CheckInput = checkInput
 			if n := rcWithholdUnsettledSweep(res, sw.Issues); n > 0 {
 				fmt.Fprintf(os.Stderr, "  sweep: %d proposal(s) the check could not settle were withheld\n", n)
 			}
