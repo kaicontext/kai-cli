@@ -400,7 +400,7 @@ func rcMarkRank(res *rcChallengeResult, ans rcRankAnswer, limit int) {
 		if a.Rank = rank[a.ID]; a.Rank == "" {
 			a.Rank = "unlisted"
 		}
-		a.rankPos = pos[a.ID]
+		a.RankPos = pos[a.ID]
 	}
 }
 

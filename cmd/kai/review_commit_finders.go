@@ -13,8 +13,9 @@ package main
 //
 // The ledger records, at each merge, which finders proposed each bullet, a
 // dropped repeat crediting the bullet it repeats. Each allegation then
-// carries the distinct finders behind it, over its vote group. This is a
-// record for measurement: the gate still decides on Votes.
+// carries the distinct finders behind it, over its vote group. The gate
+// decides on Votes; with KAI_REVIEW_GATE_PROPOSERS=1 two or more distinct
+// finders pass it as well (rcProposerCorroborated).
 
 import (
 	"fmt"

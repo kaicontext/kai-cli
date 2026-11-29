@@ -459,3 +459,74 @@ func TestReplayGateOnlyMakesNoProviderCall(t *testing.T) {
 		}
 	}
 }
+
+// Finders that state one defect are merged into one bullet before the check,
+// so the defect has one vote and several proposers. With the switch on, two
+// distinct finders pass the gate; off, the gate decides on votes as before.
+func TestPublishGateProposersCorroborate(t *testing.T) {
+	fixture := func() *rcChallengeResult {
+		return &rcChallengeResult{match: finding.MatchPartial, proposed: finding.ReadinessSmallFixes, Allegations: []rcAllegationResult{
+			{ID: 1, Issue: "a.go:11 — raised twice", Status: rcStatusSupported},
+			{ID: 2, Issue: "a.go:11 — the same", Status: rcStatusRefuted, Reason: "Duplicate of issue 1", DuplicateOf: 1},
+			{ID: 3, Issue: "a.go:12 — one bullet, two finders", Status: rcStatusSupported, Proposers: []string{rcFinderMain, rcFinderSecond}},
+			{ID: 4, Issue: "a.go:10 — one bullet, one finder", Status: rcStatusSupported, Proposers: []string{rcFinderMain}},
+			{ID: 5, Issue: "a.go:40 — two finders, far from the change", Status: rcStatusSupported, Proposers: []string{rcFinderMain, rcFinderSecond}},
+		}}
+	}
+	run := func(env string, corroborate bool) map[int]string {
+		t.Setenv("KAI_REVIEW_GATE_PROPOSERS", env)
+		res := fixture()
+		rcPublishGate(res, gateRepo(), corroborate)
+		status := map[int]string{}
+		for _, a := range res.Allegations {
+			status[a.ID] = a.Status
+		}
+		return status
+	}
+	for _, env := range []string{"", "0"} {
+		if s := run(env, true); s[1] != rcStatusSupported || s[3] != rcStatusRefuted || s[4] != rcStatusRefuted {
+			t.Errorf("switch %q: %v, want only the two-vote finding published", env, s)
+		}
+	}
+	s := run("1", true)
+	if s[1] != rcStatusSupported {
+		t.Error("switch on withheld a two-vote finding with no proposers recorded")
+	}
+	if s[3] != rcStatusSupported {
+		t.Error("switch on withheld a one-vote finding two finders raised")
+	}
+	if s[4] != rcStatusRefuted {
+		t.Error("switch on published a finding one finder raised once")
+	}
+	if s[5] != rcStatusRefuted {
+		t.Error("two finders got a finding far from the change published")
+	}
+}
+
+// The refill takes the cap's cuts in the selection's order, which the record
+// now saves as rankPos.
+func TestRankPosIsSaved(t *testing.T) {
+	res := &rcChallengeResult{Allegations: []rcAllegationResult{
+		{ID: 1, Issue: "a.go:10 — a", Status: rcStatusSupported},
+		{ID: 2, Issue: "a.go:11 — b", Status: rcStatusSupported},
+		{ID: 3, Issue: "a.go:12 — c", Status: rcStatusSupported},
+	}}
+	rcMarkRank(res, rcRankAnswer{Publish: []int{2, 3}, Minor: []int{1}}, 1)
+	raw, err := json.Marshal(res.Allegations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []struct {
+		ID      int `json:"id"`
+		RankPos int `json:"rankPos"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]int{2: 1, 3: 2, 1: 3}
+	for _, a := range got {
+		if a.RankPos != want[a.ID] {
+			t.Errorf("allegation %d saved rankPos %d, want %d", a.ID, a.RankPos, want[a.ID])
+		}
+	}
+}

@@ -18,6 +18,8 @@ import (
 // one more comment pays for itself; raised two or more times, 45–80%. A
 // finding whose every cited line sat more than 3 lines from the change hit
 // 12%. KAI_REVIEW_PUBLISH_GATE=0 turns the gate off.
+// KAI_REVIEW_GATE_PROPOSERS=1 also passes a one-vote finding that two or more
+// distinct finders raised (rcProposerCorroborated).
 
 // rcPublishRadius is how close to a changed line a published finding must be.
 const rcPublishRadius = 3
@@ -41,7 +43,7 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	rcCountVotes(res)
 	ranged := repo != nil && len(repo.changed) > 0
 	first, firstReason := -1, ""
-	total, kept, single, outside, distinct := 0, 0, 0, 0, 0
+	total, kept, single, outside, distinct, byFinders := 0, 0, 0, 0, 0, 0
 	for i := range res.Allegations {
 		a := &res.Allegations[i]
 		if a.Status != rcStatusSupported {
@@ -62,6 +64,9 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 			single++
 		default:
 			kept++
+			if corroborate && a.Votes < 2 {
+				byFinders++ // passed on its proposers alone
+			}
 			continue
 		}
 		a.keptReason = a.Reason
@@ -90,6 +95,9 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	}
 	fmt.Fprintf(os.Stderr, "  publish gate: kept %d of %d (single-proposal %d, outside change %d, fallback %v; corroboration %v; distinct finders >=2: %d of %d)\n",
 		kept, total, single, outside, fallback, corroborate, distinct, total)
+	if byFinders > 0 {
+		fmt.Fprintf(os.Stderr, "  proposers: %d defect(s) with one vote kept because 2+ finders raised them\n", byFinders)
+	}
 	if refilled > 0 {
 		fmt.Fprintf(os.Stderr, "  refill: %d defect(s) the cap had left out took the slots the gate freed\n", refilled)
 	}
@@ -104,10 +112,30 @@ func rcGateWhy(a *rcAllegationResult, repo *rcRepo, ranged, corroborate bool) st
 	switch {
 	case ranged && !rcNearChange(a.Issue, repo):
 		return fmt.Sprintf("outside the change: no cited line is within %d lines of a changed line", rcPublishRadius)
-	case corroborate && a.Votes < 2:
+	case corroborate && a.Votes < 2 && !rcProposerCorroborated(a):
 		return "raised by one proposal only"
 	}
 	return ""
+}
+
+// rcGateProposersOn reports whether distinct finders count as corroboration
+// (KAI_REVIEW_GATE_PROPOSERS=1). Off by default until a benchmark run with
+// repeats has measured it.
+func rcGateProposersOn() bool {
+	return strings.TrimSpace(os.Getenv("KAI_REVIEW_GATE_PROPOSERS")) == "1"
+}
+
+// rcProposerCorroborated reports whether two or more distinct finders raised
+// a, when that counts (rcGateProposersOn). Votes count the bullets the check
+// and the selection linked; when finders state one defect the merges keep one
+// bullet before the check (review_commit_finders.go), so such a defect has
+// one vote and several proposers. On benchmark run gatea-son-gpt55-x2
+// (2026-11-29) 22 of the gate's 228 single-vote drops had 2-3 proposers and 7
+// of them matched the answer key (32%), against 17% for the other 206. It
+// only ever adds to what Votes passes: one finder raising a defect twice has
+// two votes and one proposer, and still passes on its votes.
+func rcProposerCorroborated(a *rcAllegationResult) bool {
+	return rcGateProposersOn() && len(a.Proposers) >= 2
 }
 
 // rcRefillOn reports whether the refill is on. It follows the review depth
@@ -140,11 +168,11 @@ func rcRefillFromCap(res *rcChallengeResult, repo *rcRepo, ranged, corroborate b
 	var cut []int
 	for i, a := range res.Allegations {
 		if a.Status == rcStatusRefuted && strings.HasPrefix(a.Reason, rcSelectionSkipPrefix+"outside the ") &&
-			strings.Contains(a.Reason, "most important") && a.rankPos > 0 {
+			strings.Contains(a.Reason, "most important") && a.RankPos > 0 {
 			cut = append(cut, i)
 		}
 	}
-	sort.SliceStable(cut, func(x, y int) bool { return res.Allegations[cut[x]].rankPos < res.Allegations[cut[y]].rankPos })
+	sort.SliceStable(cut, func(x, y int) bool { return res.Allegations[cut[x]].RankPos < res.Allegations[cut[y]].RankPos })
 	back := 0
 	for _, i := range cut {
 		if back == slots {

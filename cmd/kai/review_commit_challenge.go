@@ -237,7 +237,8 @@ type rcAllegationResult struct {
 	Votes       int `json:"votes,omitempty"`
 	// Proposers are the distinct finders that raised this defect, over its
 	// vote group, including repeats the merges dropped
-	// (review_commit_finders.go). Recorded only: the gate counts Votes.
+	// (review_commit_finders.go). The gate counts Votes; with
+	// KAI_REVIEW_GATE_PROPOSERS=1 two or more Proposers pass it too.
 	Proposers []string `json:"proposers,omitempty"`
 	// OriginStage is the stage that produced this defect: the first, in
 	// rcOriginRank order, of the stages behind its vote group — Proposers
@@ -258,11 +259,13 @@ type rcAllegationResult struct {
 	// VoteBypass marks a defect the cap cut that the vote bypass published
 	// because 3+ proposals raised it (rcVoteBypassCap). Recorded only.
 	VoteBypass bool `json:"voteBypass,omitempty"`
-	// rankPos is the allegation's place in the selection's answer (publish
-	// list, then minor list); keptReason is the check's reason, which the
-	// selection's reason replaces when it leaves the allegation out. Both
-	// let the refill (rcRefillFromCap) bring a capped allegation back.
-	rankPos    int
+	// RankPos is the allegation's place in the selection's answer (publish
+	// list, then minor list), 0 when it is in neither. Saved so a benchmark
+	// can replay the refill's order from the record; keptReason is the
+	// check's reason, which the selection's reason replaces when it leaves
+	// the allegation out. Both let the refill (rcRefillFromCap) bring a
+	// capped allegation back.
+	RankPos    int `json:"rankPos,omitempty"`
 	keptReason string
 	// unchecked: the check never ran to a verdict (its batch failed), as
 	// opposed to a check that looked and could not settle it.
