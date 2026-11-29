@@ -240,6 +240,12 @@ type rcAllegationResult struct {
 	// (review_commit_finders.go). The gate counts Votes; with
 	// KAI_REVIEW_GATE_PROPOSERS=1 two or more Proposers pass it too.
 	Proposers []string `json:"proposers,omitempty"`
+	// LocationProposers are the Proposers credited only through a location
+	// the defect names (rcFinderLedger.of), not through its own bullet or a
+	// merge anywhere in its vote group. The one bullet at a cited line may be
+	// a different defect, so the gate does not count them
+	// (rcProposerCorroborated).
+	LocationProposers []string `json:"locationProposers,omitempty"`
 	// OriginStage is the stage that produced this defect: the first, in
 	// rcOriginRank order, of the stages behind its vote group — Proposers
 	// plus the specialists (spec_logic, spec_security, spec_contracts) —

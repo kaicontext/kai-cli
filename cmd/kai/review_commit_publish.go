@@ -64,9 +64,6 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 			single++
 		default:
 			kept++
-			if corroborate && a.Votes < 2 {
-				byFinders++ // passed on its proposers alone
-			}
 			continue
 		}
 		a.keptReason = a.Reason
@@ -92,6 +89,13 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	}
 	if (outside+single > 0 || bypassed > 0) && res.match != "" {
 		rcFinalize(res)
+	}
+	// Counted last, so a refill that passed on its proposers is in it.
+	for i := range res.Allegations {
+		a := &res.Allegations[i]
+		if corroborate && a.Status == rcStatusSupported && a.Votes < 2 && rcGateWhy(a, repo, ranged, corroborate) == "" {
+			byFinders++
+		}
 	}
 	fmt.Fprintf(os.Stderr, "  publish gate: kept %d of %d (single-proposal %d, outside change %d, fallback %v; corroboration %v; distinct finders >=2: %d of %d)\n",
 		kept, total, single, outside, fallback, corroborate, distinct, total)
@@ -133,9 +137,11 @@ func rcGateProposersOn() bool {
 // (2026-11-29) 22 of the gate's 228 single-vote drops had 2-3 proposers and 7
 // of them matched the answer key (32%), against 17% for the other 206. It
 // only ever adds to what Votes passes: one finder raising a defect twice has
-// two votes and one proposer, and still passes on its votes.
+// two votes and one proposer, and still passes on its votes. A finder
+// credited only through a location the defect names (LocationProposers) does
+// not count: the one bullet at that line may be a different defect.
 func rcProposerCorroborated(a *rcAllegationResult) bool {
-	return rcGateProposersOn() && len(a.Proposers) >= 2
+	return rcGateProposersOn() && len(a.Proposers)-len(a.LocationProposers) >= 2
 }
 
 // rcRefillOn reports whether the refill is on. It follows the review depth
@@ -267,6 +273,7 @@ func rcCountVotes(res *rcChallengeResult) {
 	}
 	size := map[int]int{}
 	finders := map[int]map[string]bool{}
+	direct := map[int]map[string]bool{} // finders credited by a bullet or a merge, not a location
 	stages := map[int]map[string]bool{}
 	for i, a := range res.Allegations {
 		r := find(i)
@@ -276,6 +283,12 @@ func rcCountVotes(res *rcChallengeResult) {
 				finders[r] = map[string]bool{}
 			}
 			finders[r][f] = true
+		}
+		for _, f := range rcFindersLess(a.Proposers, a.LocationProposers) {
+			if direct[r] == nil {
+				direct[r] = map[string]bool{}
+			}
+			direct[r][f] = true
 		}
 		for _, s := range a.stages {
 			if stages[r] == nil {
@@ -289,6 +302,7 @@ func rcCountVotes(res *rcChallengeResult) {
 		a := &res.Allegations[i]
 		a.Votes = size[r]
 		a.Proposers = rcSortedFinders(finders[r])
+		a.LocationProposers = rcFindersLess(a.Proposers, rcSortedFinders(direct[r]))
 		a.stages = rcOriginSorted(stages[r])
 		a.OriginStage = ""
 		if len(a.stages) > 0 {
