@@ -270,6 +270,49 @@ func TestCheckMatchesItsBulletDespiteCosmeticDifferences(t *testing.T) {
 	}
 }
 
+// The bullet from kai-bench run65 quotes a Java string literal with two
+// backslashes; a check that echoes it with one is still a check of it. Two
+// bullets that differ only in backslashes stay ambiguous.
+func TestCheckMatchesItsBulletDespiteBackslashEscaping(t *testing.T) {
+	bullet := "V.java:113 — the regex `_[a-zA-Z-_]*\\\\.properties` keeps the `_CN` suffix"
+	echo := strings.ReplaceAll(bullet, `\\`, `\`)
+	check := func(issues []string, echoed string) error {
+		a := rcChallengeAnswer{IntentMatch: "verified", MergeReady: 4, Checks: []rcIssueCheck{
+			{Issue: echoed, Verdict: "refuted", Reason: "r", Evidence: []rcCheckEvidence{{Source: 1, LineStart: 1, LineEnd: 1}}},
+		}}
+		_, _, err := rcValidateChallenge(rcTestAnswer(t, a), issues, nil, rcCDSources)
+		return err
+	}
+	if err := check([]string{bullet}, echo); err != nil {
+		t.Fatalf("an echo with other backslash escaping was rejected: %v", err)
+	}
+	if err := check([]string{bullet, echo}, strings.ReplaceAll(bullet, `\`, "")); err == nil {
+		t.Fatal("an echo of two bullets that differ only in backslashes was filed under one")
+	}
+}
+
+// Each protocol rule has its own message, naming the check, and an unknown
+// issue is quoted, so the correction and the job log say what went wrong.
+func TestProtocolRejectionNamesTheRuleAndTheCheck(t *testing.T) {
+	for _, tc := range []struct {
+		want   []string
+		break_ func(*rcChallengeAnswer)
+	}{
+		{[]string{"check 1 omitted reasoning"}, func(a *rcChallengeAnswer) { a.Checks[0].Reason = "" }},
+		{[]string{"check 2 duplicated the check of issue 1"}, func(a *rcChallengeAnswer) { a.Checks[1].Issue = a.Checks[0].Issue }},
+		{[]string{"check 1 checked an unknown issue", "an issue nobody raised"}, func(a *rcChallengeAnswer) { a.Checks[0].Issue = "an issue nobody raised" }},
+	} {
+		a := rcCDChecks()
+		tc.break_(&a)
+		_, _, err := rcValidateChallenge(rcTestAnswer(t, a), rcCDIssues, nil, rcCDSources)
+		for _, w := range tc.want {
+			if err == nil || !strings.Contains(err.Error(), w) {
+				t.Errorf("error %v does not contain %q", err, w)
+			}
+		}
+	}
+}
+
 func TestEmptyListItemWithAnExplanation(t *testing.T) {
 	for _, s := range []string{"(none — the one concern has no trigger today)", "none: nothing found", "(none)"} {
 		if !rcIsEmptyListItem(s) {
