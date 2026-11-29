@@ -634,8 +634,8 @@ func rcChallengeReview(ctx context.Context, prov provider.Provider, model, draft
 }
 
 // rcChallengeReviewWith is rcChallengeReview with extra, per-file sources —
-// the diff sweep's chunks — that each batch receives only when its
-// allegations name a file the source covers.
+// the diff sweep's chunks — that the check receives only when an allegation
+// names a file the source covers (rcSharedEvidence, rcBatchSources).
 func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
 	// A decision that names no stake never reaches the check or the score
 	// (review_commit_stakes.go).
@@ -694,9 +694,10 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 	// experiment appends to it: give this call its own copy.
 	sources = append([]rcSource(nil), sources...)
 	// Sources first, then the claims. The sources are the same for every
-	// batch of one review and the claims differ, so with the sources leading
-	// the prompt, batches after the first reuse them from the provider's
-	// prompt cache instead of paying for the review's whole evidence again.
+	// batch of one review (rcSharedEvidence) and the claims differ, so with the
+	// sources leading the prompt, batches after the first reuse them from the
+	// provider's prompt cache instead of paying for the review's whole evidence
+	// again (rcRunBatchesWarm).
 	var b strings.Builder
 	b.WriteString("SOURCES (the evidence; cite by source number and line range):\n")
 	for i, source := range sources {
