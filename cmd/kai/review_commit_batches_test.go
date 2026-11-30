@@ -69,6 +69,8 @@ func TestBatchesShareOneEvidencePrefix(t *testing.T) {
 	}}
 	draft := rcTestReview("a.go:1 — the first defect", "b.go:1 — the second defect")
 	_, _ = rcChallengeBatchesRaw(context.Background(), p, "test", draft, rcCDSources, extra, nil)
+	// A failed one-allegation batch is not re-checked and a plain error is not
+	// backed off, so each batch sends exactly one request.
 	if len(reqs) != 2 {
 		t.Fatalf("requests = %d, want one per batch", len(reqs))
 	}
@@ -95,11 +97,13 @@ func TestSharedEvidenceFallsBackWhenItDoesNotFit(t *testing.T) {
 	big := rcRowSource("+++ b/b.go\n" + strings.Repeat("x", rcEvidenceLimit*3/4))
 	small := rcRowSource("+++ b/a.go\n+chunk for a")
 	issues := []string{"a.go:1 — the first defect", "b.go:1 — the second defect"}
-	base, rest := rcSharedEvidence(rcCDSources, []rcSource{small, big}, issues)
-	if len(base) != len(rcCDSources) || len(rest) != 2 {
-		t.Fatalf("base %d, rest %d: want the inputs back unchanged", len(base), len(rest))
+	for _, extra := range [][]rcSource{{small, big}, {big, small}} {
+		base, rest := rcSharedEvidence(rcCDSources, extra, issues)
+		if len(base) != len(rcCDSources) || len(rest) != 2 {
+			t.Fatalf("base %d, rest %d: want the inputs back unchanged", len(base), len(rest))
+		}
 	}
-	base, rest = rcSharedEvidence(rcCDSources, []rcSource{small}, issues)
+	base, rest := rcSharedEvidence(rcCDSources, []rcSource{small}, issues)
 	if len(base) != len(rcCDSources)+1 || rest != nil {
 		t.Fatalf("base %d, rest %v: want the fitting extra folded into the shared evidence", len(base), rest)
 	}
