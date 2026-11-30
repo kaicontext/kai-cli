@@ -76,10 +76,3 @@ If nothing fits and the code is general-purpose, don't bury it in the feature th
 
 One file covers one topic. Put a new feature in its own file instead of growing a large one; the init progress bar lives in `cmd/kai/init_progress.go`. Split a file when it covers several unrelated things or grows hard to read in one sitting.
 
-### Separate concerns
-
-Each type and function does one job. The progress bar knows how to show progress; the git import knows how to import and reports how far it has got; `runInit` wires the two together. A detail lives next to the code it describes: the fact that parsing is 80% of the graph build sits beside the parse callback in the capture, not in `runInit`.
-
-## Pull requests
-
-Keep the description proportional to the change: what it does, why, and how it was tested, in a few short bullets. Leave out anything a reviewer doesn't need to judge the change.
