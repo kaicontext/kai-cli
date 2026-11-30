@@ -36,6 +36,10 @@ import (
 type rcRepo struct {
 	hash    string
 	changed map[string][][2]int // path → changed line ranges in the new file
+	// removed is the lines the change removed, per path, each at the
+	// new-side line it sits at (rcPatchView), so a finding about deleted
+	// code can be placed (review_commit_locate.go).
+	removed map[string][]rcViewLine
 }
 
 type rcRepoKey struct{}
@@ -68,6 +72,7 @@ func rcNewRepo(base, ref, hash string) *rcRepo {
 	repo := &rcRepo{hash: hash, changed: map[string][][2]int{}}
 	if err == nil {
 		repo.changed = rcChangedRanges(string(out))
+		repo.removed = rcRemovedLines(string(out))
 	}
 	return repo
 }

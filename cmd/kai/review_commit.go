@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -101,7 +102,8 @@ REPORT EVERY DEFECT, NOT ONLY THE HEADLINE ONE, test files and docs included. ` 
 GENERIC ADVICE IS NOT A DEFECT: "add a test", coverage notes ("the test never asserts the admin path is still allowed"), missing docs, style preferences, consistency for its own sake, hardening with no trigger, a defect the author already flags in a TODO this change adds. A test gap is reported only as a specific missing requirement or a concrete regression risk: a change that claims to fix a bug and adds nothing that would fail without the fix has one, and that stays a finding, unless the fix's own code has a visible flaw, which you report instead.
 
 WRITING ISSUES
-- One defect per bullet. The first sentence names the mechanism in plain words: the wrong expression or call, what it does instead, the consequence ("the origin check uses indexOf, so https://example.com.attacker.net passes"). Location in path:line; the defect in the sentence, not only the remedy.
+- One defect per bullet. The first sentence names the mechanism in plain words: the wrong expression or call, what it does instead, the consequence ("the origin check uses indexOf, so https://example.com.attacker.net passes"). The defect in the sentence, not only the remedy.
+- Location: path:line, the file and the number of the line that holds the defect. ` + rcCodeLineCopy + rcCodeLineView + rcCodeLineWhich + `
 - No riders: never append a second claim ("also nothing tests this"); give it its own bullet or drop it.
 - ONE ROOT CAUSE, ONE ISSUE. One wrong expression or one missing check recurring in several places is one bullet with "(also: path:line, path:line)": three callers that misread one helper's return value are one finding with two "(also: …)" locations, not three. Two different mistakes are two bullets, even in one function. "(also: …)" holds bare locations only.
 - Write a nit as "nit: " before its location. End every other ISSUE with "(severity: high)", "(severity: medium)" or "(severity: low)": high breaks on ordinary input (crash, lost data, security hole); medium on a plausible less common input, or a test that cannot catch what it claims; low on unusual input.
@@ -121,8 +123,8 @@ INTENT_MATCH: verified|partial|diverges
 MERGE_READY: 1|2|3|4|5
 SUMMARY: <one honest sentence — your bottom line>
 ISSUES:
-- path:line — <mechanism and consequence, one defect> (also: path:line, …only when the same mistake recurs) (severity: high|medium|low)
-- nit: path:line — <a defect that cannot change behaviour>
+- path:line — <mechanism and consequence, one defect> (also: path:line, …only when the same mistake recurs) (severity: high|medium|low) ` + rcCodeFieldOpen + `<the line that holds it, copied exactly>` + rcCodeFieldClose + `
+- nit: path:line — <a defect that cannot change behaviour> ` + rcCodeFieldOpen + `<the line, copied exactly>` + rcCodeFieldClose + `
 DECISIONS:
 - [money|limit|sends|deletes|access|contract] <what the author is deciding, who it affects, the consequence — no path:line>
 EARLIER: (only when YOUR PREVIOUS REVIEW is present — one line per earlier ref)
@@ -1298,6 +1300,13 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		fmt.Fprintf(os.Stderr, "  coda had no ISSUES section — %d located bullet(s) taken from the prose\n", n)
 		raw = recovered
 	}
+	// Each finder's lines are set from the code lines it quoted, and the code
+	// fields taken off, before its bullets meet anyone else's: every merge,
+	// fold and check after this reads the located line
+	// (review_commit_locate.go).
+	locate := rcFileLocator(hash, rcRepoFrom(publicationCtx), sync.OnceValue(func() []string { return rcTreeFiles(hash) }), rcFileLines)
+	raw, located, mainRecs := rcLocateDraft(raw, locate, rcFinderMain)
+	rcLogLocated(rcFinderMain, mainRecs)
 	// The second finder's issues join the first's before the sweep and the
 	// check (review_commit_ensemble.go), and before the earlier-point tags and
 	// section are taken, so its bullets and a stand-in review of its own go
@@ -1309,8 +1318,11 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	if rcUsableCoda(raw) {
 		finders.addAll(rcIssuesOf(raw), rcFinderMain)
 	}
-	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders)
-	specIssues, specBy := rcAwaitSpecialists(specialists)
+	secondRes, secondLocated := rcLocateFinderResult(rcAwaitSecondFinder(second), locate, rcFinderSecond)
+	located = located.merge(secondLocated)
+	raw = rcWithSecondFinder(raw, secondRes, finders)
+	specIssues, specBy, specLocated := rcAwaitSpecialists(specialists, locate)
+	located = located.merge(specLocated)
 	raw = rcWithSpecialists(raw, specIssues, specBy, finders)
 	// Which ISSUES are earlier points is set aside while the bullets are
 	// merged, folded and challenged by their wording (review_commit_earlier.go).
@@ -1330,6 +1342,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	if partialOn {
 		sw = rcAwaitSweep(sweep)
 		rcNoteSweepGaps(sw)
+		located = located.merge(sw.Located)
 		if !reviewable {
 			rcNotePartial(rcPartialNoCoda)
 		}
@@ -1340,6 +1353,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	} else if reviewable {
 		sw = rcAwaitSweep(sweep)
 		rcNoteSweepGaps(sw)
+		located = located.merge(sw.Located)
 	}
 	if reviewable {
 		if len(sw.Issues) > 0 {
@@ -1393,6 +1407,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// Then only what is in the change and, when both sweeps read the
 		// diff, what more than one proposal raised (review_commit_publish.go).
 		rcRecordProposers(res, finders)
+		rcRecordLocations(res, located)
 		rcRecordSeverity(res, earlier)
 		rcPublishGate(res, rcRepoFrom(publicationCtx), ranked && sw.Passes >= 2)
 		// Then the confirmed findings, reworded for the person reading the PR

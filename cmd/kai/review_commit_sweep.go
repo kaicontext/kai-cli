@@ -64,7 +64,8 @@ Scope:
 Each bullet:
 - ONE defect. The first sentence names the wrong expression, what it does instead and the consequence ("total sums price instead of price * qty, so multi-unit orders are undercharged"). No hedges, no praise, no second claim.
 - Same mistake elsewhere: add "(also: path:line, …)". One root cause is one bullet.
-- Path verbatim from FILES IN THIS PART; line number on the NEW side, counted from the hunk header.
+- Path verbatim from FILES IN THIS PART, then :<its line number in the new file>.
+- ` + rcCodeLineCopy + rcCodeLineWhich + ` The line must be one this part shows; a defect you cannot place on a line shown here gets no bullet.
 - Decide before writing: no bullet for a line you found correct, no bullet that takes itself back.
 - End every non-nit with "(severity: high)" (ordinary input breaks: crash, lost data, security hole, wrong result most users hit), "(severity: medium)" (plausible, less common input) or "(severity: low)" (unusual input, or test-only).
 - Put "nit: " before the path of a defect that cannot change behaviour. A misspelling that breaks a lookup and a test asserting the wrong thing are not nits. When in doubt, it is not a nit.
@@ -72,8 +73,8 @@ Each bullet:
 
 Output ONLY this, nothing before or after:
 ISSUES:
-- <path>:<line> — <the defect, one sentence> (severity: high|medium|low)
-- nit: <path>:<line> — <a defect that cannot change behaviour>
+- <path>:<line> — <the defect, one sentence> (severity: high|medium|low) ` + rcCodeFieldOpen + `<the line that holds it, copied exactly>` + rcCodeFieldClose + `
+- nit: <path>:<line> — <a defect that cannot change behaviour> ` + rcCodeFieldOpen + `<the line, copied exactly>` + rcCodeFieldClose + `
 or, when there is nothing:
 ISSUES:
 - (none)`
@@ -120,6 +121,9 @@ type rcSweepResult struct {
 	Lost []bool
 	// Unswept counts the files past the chunk cap that no sweep read.
 	Unswept int
+	// Located records how each issue's line was set from its code line,
+	// within the chunk it was read from (review_commit_locate.go).
+	Located rcLocated
 }
 
 // LostChunks is how many chunks no sweep read.
@@ -298,11 +302,17 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 	for _, p := range order {
 		changed[p] = true
 	}
+	finder := rcFinderSweep
+	if stage == rcStageSweep2 {
+		finder = rcFinderSweep2
+	}
 	type out struct {
-		issues []string
-		source string
-		err    error
-		empty  bool
+		issues  []string
+		located rcLocated
+		recs    []rcLocRecord
+		source  string
+		err     error
+		empty   bool
 	}
 	outs := make([]out, len(chunks))
 	sem := make(chan struct{}, rcSweepParallel)
@@ -326,11 +336,12 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 			}
 			b.WriteString("\nDIFF (wide context):\n")
 			var src strings.Builder
+			// What this chunk shows of each file, up to any cut: the only
+			// lines its issues can be placed on.
+			searchable := map[string]string{}
 			for _, f := range files {
-				p := patches[f]
-				if len(p) > rcSweepMaxFileBytes {
-					p = p[:rcSweepMaxFileBytes] + "\n... (file diff truncated)\n"
-				}
+				p, s := rcSweepShownPatch(patches[f])
+				searchable[f] = s
 				src.WriteString(p)
 				if !strings.HasSuffix(p, "\n") {
 					src.WriteString("\n")
@@ -358,12 +369,16 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 					text.WriteString(t.Text)
 				}
 			}
-			outs[i] = out{issues: rcSweepIssues(text.String(), changed), source: src.String(), empty: strings.TrimSpace(text.String()) == ""}
+			issues, located, recs := rcLocateIssues(rcSweepIssues(text.String(), changed), rcPatchLocator(searchable), finder)
+			outs[i] = out{issues: issues, located: located, recs: recs, source: src.String(), empty: strings.TrimSpace(text.String()) == ""}
 		}(i, files)
 	}
 	wg.Wait()
 	seen := map[string]bool{}
+	var recs []rcLocRecord
 	for i, o := range outs {
+		res.Located = res.Located.merge(o.located)
+		recs = append(recs, o.recs...)
 		res.Lost[i] = o.err != nil || o.empty
 		if o.err != nil {
 			res.Failed++
@@ -380,6 +395,7 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 			}
 		}
 	}
+	rcLogLocated(finder, recs)
 	// A pass is a sweep that read the diff. Today a blank reply counts as
 	// read, so a sweep whose every chunk came back empty still counts, and
 	// the publish gate then asks two sweeps to agree when only one read
@@ -441,7 +457,8 @@ func rcSweepIssues(text string, changed map[string]bool) []string {
 		if !changed[path] {
 			continue
 		}
-		if rcSweepRetracted.MatchString(item) {
+		// The quoted code line is the source's words, not the model's.
+		if rcSweepRetracted.MatchString(rcStripCodeFields(item)) {
 			continue
 		}
 		if nit {
@@ -720,6 +737,7 @@ func rcMergeSweeps(a, b rcSweepResult) rcSweepResult {
 	out.Issues = issues
 	out.Passes = a.Passes + b.Passes
 	out.By = rcUnionFinders(a.By, b.By)
+	out.Located = rcLocated(nil).merge(a.Located).merge(b.Located)
 	if len(out.Sources) == 0 {
 		out.Sources = b.Sources
 	}

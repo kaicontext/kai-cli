@@ -81,7 +81,7 @@ NEVER GREEN-CHECK. You did not do enough work to clear a change. If you found no
 
 NO UNIVERSALS. You searched nothing, so you cannot say "only", "never", "always", or "the sole caller". If the change's correctness rests on something outside the diff, name that thing and move on.
 
-EVERY ISSUE NAMES ITS FILE. An ISSUES bullet MUST start with a path from the diff, verbatim, then a colon, then ONE line number, like frontend/dist/panel-changes.js:2152 — Not a bare line number, not a range, not a file you did not see in the diff. This is not formatting: the pipeline resolves each bullet's path:line against the reviewed tree, and one it cannot resolve is HELD — the concern still shows, but it stops counting as a risk, so a bullet written "2152 - the cache goes stale" hands the author a green badge over a real defect. Copy the path out of the diff header.
+EVERY ISSUE NAMES ITS FILE. An ISSUES bullet MUST start with a path from the diff, verbatim, then a colon, then ONE line number, like frontend/dist/panel-changes.js:2152 — Not a bare line number, not a range, not a file you did not see in the diff. This is not formatting: the pipeline resolves each bullet's path:line against the reviewed tree, and one it cannot resolve is HELD — the concern still shows, but it stops counting as a risk, so a bullet written "2152 - the cache goes stale" hands the author a green badge over a real defect. Copy the path out of the diff header. ` + rcCodeLineCopy + rcCodeLineWhich + ` The line must be one the diff shows.
 
 Write it the way a colleague skims a PR: the scope line, one short paragraph on what the change does, then each concern in plain sentences with its path:line, what goes wrong, and what you would do instead. Under 300 words. No severity labels in the prose (each ISSUES bullet in the coda carries its own "(severity: …)"), no category tags, no style nits.
 
@@ -103,8 +103,8 @@ INTENT_MATCH: verified|partial|diverges
 MERGE_READY: 1|2|3|4
 SUMMARY: <one honest sentence — your bottom line, and that this was a fast pass>
 ISSUES:
-- <path from the diff>:<line> — <one sentence per root cause> (also: <path>:<line>, …only when the same cause recurs) (severity: high|medium|low)
-- nit: <path>:<line> — <a defect that cannot change behaviour>
+- <path from the diff>:<line> — <one sentence per root cause> (also: <path>:<line>, …only when the same cause recurs) (severity: high|medium|low) ` + rcCodeFieldOpen + `<the line that holds it, copied exactly>` + rcCodeFieldClose + `
+- nit: <path>:<line> — <a defect that cannot change behaviour> ` + rcCodeFieldOpen + `<the line, copied exactly>` + rcCodeFieldClose + `
 DECISIONS:
 - [money|limit|sends|deletes|access|contract] <what the author is deciding, who it affects, and the consequence — no path:line>`
 
@@ -208,6 +208,11 @@ func rcRunFastReview(ctx context.Context, prov provider.Provider, model, challen
 		}
 	}
 	draft := strings.TrimSpace(out.String())
+	// Lines are set from the code lines the draft quotes, searched only in
+	// the diff it was shown, and the fields come off before the check
+	// (review_commit_locate.go).
+	draft, located, recs := rcLocateDraft(draft, rcDiffLocator(diff), rcStageQuickDraft)
+	rcLogLocated(rcStageQuickDraft, recs)
 	fmt.Fprintf(os.Stderr, "  challenge model: requested %s (draft was requested from %s)\n", challengeModel, model)
 	res, err := rcChallengeReview(cctx, prov, challengeModel, draft, []rcSource{rcPromptSource(user.String())}, rcConfiguredSandbox())
 	if err != nil {
@@ -217,6 +222,7 @@ func rcRunFastReview(ctx context.Context, prov provider.Provider, model, challen
 	for i := range res.Allegations {
 		res.Allegations[i].OriginStage = rcStageQuickDraft
 	}
+	rcRecordLocations(res, located)
 	return res.Review, res, nil
 }
 
