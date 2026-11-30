@@ -161,7 +161,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           },
           {
             "evidence": [
@@ -200,7 +206,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           }
         ],
         "selection": {
@@ -603,7 +615,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           },
           {
             "evidence": [
@@ -642,7 +660,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           }
         ],
         "selection": {

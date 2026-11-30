@@ -72,6 +72,8 @@ type rcReplayAllegaton struct {
 	Rank   string `json:"rank,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Votes  int    `json:"votes,omitempty"`
+	// Voters: the finders the votes count (rcCountVotes).
+	Voters []string `json:"voters,omitempty"`
 	// VoteBypass: restored by the vote bypass (rcVoteBypassCap).
 	VoteBypass bool `json:"voteBypass,omitempty"`
 }
@@ -165,7 +167,7 @@ func runReviewReplay(cmd *cobra.Command, _ []string) error {
 	rcPublishGate(res, repo, ranked && !replayNoCorrobate)
 	out := rcReplayOut{Ranked: ranked, Selection: res.Selection}
 	for _, a := range res.Allegations {
-		out.Allegations = append(out.Allegations, rcReplayAllegaton{ID: a.ID, Status: a.Status, Rank: a.Rank, Reason: a.Reason, Votes: a.Votes, VoteBypass: a.VoteBypass})
+		out.Allegations = append(out.Allegations, rcReplayAllegaton{ID: a.ID, Status: a.Status, Rank: a.Rank, Reason: a.Reason, Votes: a.Votes, Voters: a.Voters, VoteBypass: a.VoteBypass})
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)
 }
@@ -181,7 +183,7 @@ func rcReplayGateOnly(rec *rcReplayRecord) error {
 	rcVoteBypassCap(res, repo, ranged, !replayNoCorrobate)
 	out := rcReplayOut{Selection: res.Selection}
 	for _, a := range res.Allegations {
-		out.Allegations = append(out.Allegations, rcReplayAllegaton{ID: a.ID, Status: a.Status, Rank: a.Rank, Reason: a.Reason, Votes: a.Votes, VoteBypass: a.VoteBypass})
+		out.Allegations = append(out.Allegations, rcReplayAllegaton{ID: a.ID, Status: a.Status, Rank: a.Rank, Reason: a.Reason, Votes: a.Votes, Voters: a.Voters, VoteBypass: a.VoteBypass})
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)
 }
