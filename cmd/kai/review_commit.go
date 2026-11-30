@@ -1413,7 +1413,8 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		finders.addAll(rcIssuesOf(raw), rcFinderMain)
 	}
 	if rcFinder2AfterMain {
-		second = rcStartSeededFinder(ctx, publicationCtx, opts, prov, transcript, rcReviewHardDeadline-time.Since(started))
+		deadline, _ := ctx.Deadline()
+		second = rcStartSeededFinder(ctx, publicationCtx, opts, prov, transcript, time.Until(deadline))
 	}
 	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders)
 	specIssues, specBy := rcAwaitSpecialists(specialists)

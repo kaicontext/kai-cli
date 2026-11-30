@@ -32,6 +32,7 @@ import (
 	"github.com/kaicontext/kai-engine/agent"
 	"github.com/kaicontext/kai-engine/message"
 	"github.com/kaicontext/kai-engine/provider"
+	"github.com/kaicontext/kai-engine/tools"
 )
 
 // The ensemble stages' defaults. Each can be set by the review profile or by
@@ -121,8 +122,7 @@ type rcFinderResult struct {
 // means the stage is off or would duplicate the main finder.
 func rcStartSecondFinder(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider) *rcSecondFinder {
 	model := rcEnsembleModel(rcStageFinder2)
-	if model == "" || model == opts.Model {
-		// On the main finder's own model it would only repeat it.
+	if !rcSecondFinderRuns(model, opts.Model) {
 		rcRunMark(rcStageFinder2, model, rcRunOff)
 		rcRunMark(rcStageFinder2+rcConclusionSuffix, model, rcRunOff)
 		return nil
@@ -169,16 +169,21 @@ func rcStartSecondFinder(runCtx, concludeCtx context.Context, opts agent.Options
 	return sf
 }
 
-// rcFinder2AfterMain (KAI_REVIEW_FINDER2_AFTER_MAIN=on) starts the second
-// finder once the main finder is done, seeded with what it read, instead of
-// beside it.
+// rcFinder2AfterMain runs the second finder after the main one, seeded with its reads.
 var rcFinder2AfterMain = strings.EqualFold(strings.TrimSpace(os.Getenv("KAI_REVIEW_FINDER2_AFTER_MAIN")), "on")
 
-// rcStartSeededFinder starts the second finder after the main finder, with the
-// main finder's tool results in its context so it need not fetch them again.
-// It runs on what is left of the review's deadline; nil when nothing is left.
+// rcSeededFinderReserve lets the soft budget stop a run before the hard deadline kills it: p99 finder2 turn, 2026-11-26..30.
+const rcSeededFinderReserve = 2 * time.Minute
+
+// On the main finder's own model a second finder would only repeat it.
+func rcSecondFinderRuns(model, mainModel string) bool {
+	return model != "" && model != mainModel
+}
+
+// left is the time until runCtx's deadline.
 func rcStartSeededFinder(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider, transcript []message.Message, left time.Duration) *rcSecondFinder {
-	if left <= 0 {
+	budget := left - rcSeededFinderReserve
+	if budget <= 0 && rcSecondFinderRuns(rcEnsembleModel(rcStageFinder2), opts.Model) {
 		fmt.Fprintf(os.Stderr, "  second finder: no time left after the main finder — skipped\n")
 		rcNotePartial(rcFinderFailed(rcStageFinder2))
 		return nil
@@ -186,7 +191,7 @@ func rcStartSeededFinder(runCtx, concludeCtx context.Context, opts agent.Options
 	if seed := rcFinderSeed(transcript); seed != "" {
 		opts.InjectedContext = strings.TrimSpace(opts.InjectedContext + "\n\n" + seed)
 	}
-	opts.SoftTimeBudget = min(opts.SoftTimeBudget, left)
+	opts.SoftTimeBudget = min(opts.SoftTimeBudget, budget)
 	sf := rcStartSecondFinder(runCtx, concludeCtx, opts, prov)
 	if sf != nil {
 		sf.extra = left
@@ -194,14 +199,13 @@ func rcStartSeededFinder(runCtx, concludeCtx context.Context, opts agent.Options
 	return sf
 }
 
-// rcFinderSeed renders the tool results a finder gathered, without its own
-// reasoning or answer, so the next finder reads the same code but forms its
-// own view of it.
+// The finder's reasoning and answer stay out, so the next finder forms its own view.
 func rcFinderSeed(transcript []message.Message) string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	for _, src := range rcChallengeSources(transcript) {
-		if src.Tool == "" || seen[src.Text] {
+		// The context lookup is opts.InjectedContext, which the next finder already gets.
+		if src.Tool == "" || src.Tool == tools.NameContextLookup || seen[src.Text] {
 			continue
 		}
 		seen[src.Text] = true
@@ -233,7 +237,7 @@ func rcAwaitSecondFinder(sf *rcSecondFinder) rcFinderResult {
 	case r = <-sf.ch:
 	case <-time.After(rcSecondFinderGrace + sf.extra):
 		sf.cancel()
-		fmt.Fprintf(os.Stderr, "  second finder (%s) still running %s after the main finder — continuing without it\n", sf.model, rcSecondFinderGrace)
+		fmt.Fprintf(os.Stderr, "  second finder (%s) still running %s after the main finder — continuing without it\n", sf.model, rcSecondFinderGrace+sf.extra)
 		rcNotePartial(rcFinderFailed(rcStageFinder2))
 		return rcFinderResult{Model: sf.model}
 	}
