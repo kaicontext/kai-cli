@@ -102,18 +102,56 @@ func (l *rcFinderLedger) merged(extra, matched []string, by map[string][]string,
 		return
 	}
 	for i, is := range extra {
-		finders := []string{fallback}
-		if by != nil {
-			if f, ok := by[rcFinderKeyOnly(is)]; ok && len(f) > 0 {
-				finders = f
-			}
-		}
+		finders := rcProposersOf(is, by, fallback)
 		target := is
 		if i < len(matched) && matched[i] != "" {
 			target = matched[i]
 		}
 		l.add(target, finders...)
 	}
+}
+
+// rcProposersOf is the finders an extra bullet of a merge is credited to:
+// its own in by, else fallback.
+func rcProposersOf(item string, by map[string][]string, fallback string) []string {
+	if by != nil {
+		if f, ok := by[rcFinderKeyOnly(item)]; ok && len(f) > 0 {
+			return f
+		}
+	}
+	return []string{fallback}
+}
+
+// rcKnownFinders is finders without rcFinderUnknown.
+func rcKnownFinders(finders []string) []string {
+	var out []string
+	for _, finder := range finders {
+		if finder != rcFinderUnknown {
+			out = append(out, finder)
+		}
+	}
+	return out
+}
+
+// proposersOf is every finder and specialist that proposed exactly item, by
+// its key alone, in rcOriginRank order: for naming a bullet a later merge
+// dropped, where of's reading by location would credit its neighbours.
+func (l *rcFinderLedger) proposersOf(item string) []string {
+	if l == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	key := rcFinderKeyOnly(item)
+	for _, ledger := range []*rcFinderLedger{l, l.side} {
+		if ledger == nil {
+			continue
+		}
+		for finder := range ledger.by[key] {
+			set[finder] = true
+		}
+	}
+	delete(set, rcFinderUnknown)
+	return rcOriginSorted(set)
 }
 
 // of is the finders behind issue: its own bullet's, plus, for each location

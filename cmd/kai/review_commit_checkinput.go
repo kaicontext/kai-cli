@@ -14,8 +14,8 @@ package main
 
 import (
 	"context"
-	"os"
-	"strings"
+
+	"kai/internal/envflag"
 )
 
 // rcCheckInput is what one fact-check call over a review was given.
@@ -47,11 +47,7 @@ type rcCheckInput struct {
 // rcSaveCheckInputOn reports whether KAI_REVIEW_SAVE_CHECK_INPUT asks for the
 // check's input in the bundle.
 func rcSaveCheckInputOn() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("KAI_REVIEW_SAVE_CHECK_INPUT"))) {
-	case "1", "true", "on", "yes":
-		return true
-	}
-	return false
+	return envflag.On("KAI_REVIEW_SAVE_CHECK_INPUT")
 }
 
 // rcNewCheckInput records the check's input under ctx (the context the check

@@ -61,12 +61,18 @@ const rcGroupMaxTokens = 4096
 // trailing punctuation ("5 = 2.").
 var rcGroupLineRe = regexp.MustCompile(`^\s*(?:[-*]\s*)?#?(\d+)\s*=\s*#?(\d+)\s*[.,;]?\s*$`)
 
+// rcGroupFold is one finding the grouping folded into an earlier one, both
+// as their ISSUES bullets read before the fold.
+type rcGroupFold struct {
+	Repeat, Into string
+}
+
 // rcGroupDuplicateIssues asks the model which confirmed ISSUES repeat an
-// earlier one and folds them. It returns the review and how many it folded.
+// earlier one and folds them. It returns the review and the folds it made.
 // refs are the tags taken off the draft (rcTakeEarlierTags); a folded
 // repeat's tags move to the finding it is folded into.
-func rcGroupDuplicateIssues(ctx context.Context, prov provider.Provider, model, raw string, refs map[string]string) (string, int) {
-	return rcGroupDuplicateIssuesWith(raw, refs, func(user string) (string, error) {
+func rcGroupDuplicateIssues(ctx context.Context, prov provider.Provider, model, raw string, refs map[string]string) (string, []rcGroupFold) {
+	return rcGroupRepeats(raw, refs, func(user string) (string, error) {
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 		resp, err := rcSend(rcCostStage(cctx, rcCostStageGroup), prov, provider.Request{
@@ -93,11 +99,17 @@ func rcGroupDuplicateIssues(ctx context.Context, prov provider.Provider, model, 
 }
 
 // rcGroupDuplicateIssuesWith is rcGroupDuplicateIssues with the call as a
-// seam, for tests.
+// seam, for tests, returning how many it folded.
 func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(user string) (string, error)) (string, int) {
+	grouped, folds := rcGroupRepeats(raw, refs, ask)
+	return grouped, len(folds)
+}
+
+// rcGroupRepeats is rcGroupDuplicateIssues with the call as a parameter.
+func rcGroupRepeats(raw string, refs map[string]string, ask func(user string) (string, error)) (string, []rcGroupFold) {
 	i := strings.Index(raw, rcReviewDataMarker)
 	if i < 0 {
-		return raw, 0
+		return raw, nil
 	}
 	head, coda := raw[:i+len(rcReviewDataMarker)], raw[i+len(rcReviewDataMarker):]
 	lines := strings.Split(coda, "\n")
@@ -132,11 +144,11 @@ func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(use
 		bullets = append(bullets, bullet{line: j, item: item, loc: fmt.Sprintf("%s:%d", path, ln)})
 	}
 	if len(bullets) < 2 {
-		return raw, 0
+		return raw, nil
 	}
 	if len(bullets) > rcGroupMaxIssues {
 		fmt.Fprintf(os.Stderr, "  grouping: %d findings, more than %d; left as they are\n", len(bullets), rcGroupMaxIssues)
-		return raw, 0
+		return raw, nil
 	}
 
 	var user strings.Builder
@@ -147,7 +159,7 @@ func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(use
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "  grouping: the call failed (%v); findings left as they are\n", err)
 		rcNotePartial(rcPartialGroupFailed)
-		return raw, 0
+		return raw, nil
 	}
 
 	// N = M, N later than M, both real, M not itself a repeat.
@@ -174,7 +186,7 @@ func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(use
 	}
 	if len(into) == 0 {
 		fmt.Fprintf(os.Stderr, "  grouping: %d findings, no repeats (answer %q)\n", len(bullets), rcClip(strings.TrimSpace(reply), 120))
-		return raw, 0
+		return raw, nil
 	}
 	// In order, so the also-lists and the log read the same on every run.
 	repeats := make([]int, 0, len(into))
@@ -185,8 +197,10 @@ func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(use
 	also := map[int][]string{}
 	var targets []int
 	drop := map[int]bool{}
+	folds := make([]rcGroupFold, 0, len(repeats))
 	for _, n := range repeats {
 		t := into[n]
+		folds = append(folds, rcGroupFold{Repeat: bullets[n-1].item, Into: bullets[t-1].item})
 		if _, seen := also[t]; !seen {
 			also[t] = nil
 			targets = append(targets, t)
@@ -219,7 +233,7 @@ func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(use
 			kept = append(kept, l)
 		}
 	}
-	return rcFoldProse(head, dropped, renamed) + strings.Join(kept, "\n"), len(into)
+	return rcFoldProse(head, dropped, renamed) + strings.Join(kept, "\n"), folds
 }
 
 // rcFoldProse does to the read-through what the fold did to ISSUES: each

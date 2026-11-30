@@ -54,18 +54,19 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 		if first < 0 {
 			first, firstReason = i, a.Reason
 		}
-		why := rcGateWhy(a, repo, ranged, corroborate)
-		switch {
-		case strings.HasPrefix(why, "outside"):
+		test := rcGateTest(a, repo, ranged, corroborate, rcGatePassMain)
+		a.record.Gate = test
+		switch test.Rule {
+		case rcGateRuleDistance:
 			outside++
-		case why != "":
+		case rcGateRuleSingleVote:
 			single++
 		default:
 			kept++
 			continue
 		}
 		a.keptReason = a.Reason
-		a.Status, a.Reason = rcStatusRefuted, rcSelectionSkipPrefix+why
+		a.Status, a.Reason = rcStatusRefuted, rcSelectionSkipPrefix+test.why()
 	}
 	if first < 0 {
 		return
@@ -73,6 +74,7 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	fallback := kept == 0
 	if fallback {
 		res.Allegations[first].Status, res.Allegations[first].Reason = rcStatusSupported, firstReason
+		res.Allegations[first].record.Gate.Fallback = true
 		kept = 1
 	}
 	refilled := 0
@@ -98,13 +100,78 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	}
 }
 
-// rcGateWhy is the gate's reason for withholding a published allegation, or
-// "" when it passes.
-func rcGateWhy(a *rcAllegationResult, repo *rcRepo, ranged, corroborate bool) string {
+// The rules the gate decides by, as its test names them.
+const (
+	rcGateRuleNone       = "none"        // it passes
+	rcGateRuleDistance   = "distance"    // no cited line near the change
+	rcGateRuleSingleVote = "single_vote" // raised by one proposal only
+)
+
+// The passes of the gate that test an allegation.
+const (
+	rcGatePassMain       = "gate"        // a published allegation
+	rcGatePassRefill     = "refill"      // one the cap cut, for a freed slot
+	rcGatePassVoteBypass = "vote_bypass" // one the cap cut, raised 3+ times
+)
+
+// rcGateRecord is the gate's test of one allegation: the rule that decided,
+// what the distance rule measured, and what the pass did with it. It is the
+// gate's decision, and the stage record keeps it (review_commit_trace.go).
+type rcGateRecord struct {
+	// Pass is the pass that tested it; for an allegation both the refill and
+	// the vote bypass tested, the later.
+	Pass string `json:"pass"`
+	// Rule is the first rule that withholds it, or none.
+	Rule string `json:"rule"`
+	// Path and Line are the cited location nearest the change, NearestChanged
+	// the changed line nearest it, and Distance the lines between (0 on a
+	// changed line). NearestChanged and Distance are absent when no cited
+	// location is in a file with known changed lines.
+	Path           string `json:"path,omitempty"`
+	Line           int    `json:"line,omitempty"`
+	NearestChanged int    `json:"nearestChanged,omitempty"`
+	Distance       *int   `json:"distance,omitempty"`
+	Votes          int    `json:"votes"`
+	// Which rules applied: distance when the change's lines were known,
+	// single vote when both sweeps read the diff and the selection ran.
+	DistanceRule   bool `json:"distanceRule"`
+	SingleVoteRule bool `json:"singleVoteRule"`
+	// Fallback: the gate withheld every published allegation and kept this
+	// one, the selection's first, anyway. Restored: the refill or the vote
+	// bypass published it again.
+	Fallback bool `json:"fallback,omitempty"`
+	Restored bool `json:"restored,omitempty"`
+}
+
+// rcGateTest is pass's test of allegation: which rule, if any, withholds
+// it. A location is near the change within rcPublishRadius lines of a
+// changed line; an issue that cites no location is near.
+func rcGateTest(allegation *rcAllegationResult, repo *rcRepo, ranged, corroborate bool, pass string) *rcGateRecord {
+	test := &rcGateRecord{Pass: pass, Rule: rcGateRuleNone, Votes: allegation.Votes, DistanceRule: ranged, SingleVoteRule: corroborate}
+	nearest, cited := rcNearestChange(allegation.Issue, repo)
+	if cited {
+		test.Path, test.Line = nearest.path, nearest.line
+	}
+	if nearest.known {
+		distance := nearest.distance
+		test.NearestChanged, test.Distance = nearest.changed, &distance
+	}
+	near := !cited || (nearest.known && nearest.distance <= rcPublishRadius)
 	switch {
-	case ranged && !rcNearChange(a.Issue, repo):
+	case ranged && !near:
+		test.Rule = rcGateRuleDistance
+	case corroborate && allegation.Votes < 2:
+		test.Rule = rcGateRuleSingleVote
+	}
+	return test
+}
+
+// why is the gate's reason for withholding, or "" when the test passed.
+func (g *rcGateRecord) why() string {
+	switch g.Rule {
+	case rcGateRuleDistance:
 		return fmt.Sprintf("outside the change: no cited line is within %d lines of a changed line", rcPublishRadius)
-	case corroborate && a.Votes < 2:
+	case rcGateRuleSingleVote:
 		return "raised by one proposal only"
 	}
 	return ""
@@ -151,7 +218,10 @@ func rcRefillFromCap(res *rcChallengeResult, repo *rcRepo, ranged, corroborate b
 			break
 		}
 		a := &res.Allegations[i]
-		if rcGateWhy(a, repo, ranged, corroborate) != "" {
+		test := rcGateTest(a, repo, ranged, corroborate, rcGatePassRefill)
+		test.Restored = test.Rule == rcGateRuleNone
+		a.record.Gate = test
+		if !test.Restored {
 			continue
 		}
 		a.Status, a.Reason = rcStatusSupported, a.keptReason
@@ -196,7 +266,10 @@ func rcVoteBypassCap(res *rcChallengeResult, repo *rcRepo, ranged, corroborate b
 			!strings.Contains(a.Reason, "most important") || a.Votes < rcVoteBypassMinVotes {
 			continue
 		}
-		if rcGateWhy(a, repo, ranged, corroborate) != "" {
+		test := rcGateTest(a, repo, ranged, corroborate, rcGatePassVoteBypass)
+		test.Restored = test.Rule == rcGateRuleNone
+		a.record.Gate = test
+		if !test.Restored {
 			continue
 		}
 		a.Status, a.Reason = rcStatusSupported, a.keptReason
@@ -269,17 +342,41 @@ func rcCountVotes(res *rcChallengeResult) {
 	}
 }
 
-// rcNearChange reports whether any location an issue cites is within
-// rcPublishRadius lines of a changed line. An issue with no location is kept.
-func rcNearChange(issue string, repo *rcRepo) bool {
+// rcChangeDistance is how far a cited location is from the change.
+type rcChangeDistance struct {
+	path string
+	line int
+	// known: the location's file has changed lines. changed is then the
+	// changed line nearest it, and distance the lines between.
+	known             bool
+	changed, distance int
+}
+
+// rcNearestChange is the location an issue cites (its lead and its
+// "(also: …)" list) nearest a changed line; the first cited when none is in
+// a changed file. cited is false when the issue cites no location.
+func rcNearestChange(issue string, repo *rcRepo) (nearest rcChangeDistance, cited bool) {
 	locs := rcIssueLocations(issue)
 	if len(locs) == 0 {
-		return true
+		return rcChangeDistance{}, false
 	}
-	for _, l := range locs {
-		if _, ok := repo.changedNear(l.path, l.line, rcPublishRadius); ok {
-			return true
+	nearest = rcChangeDistance{path: locs[0].path, line: locs[0].line}
+	if repo == nil {
+		return nearest, true
+	}
+	for _, loc := range locs {
+		for _, changedRange := range repo.changed[repo.changedPath(loc.path)] {
+			changed, distance := loc.line, 0
+			switch {
+			case loc.line < changedRange[0]:
+				changed, distance = changedRange[0], changedRange[0]-loc.line
+			case loc.line > changedRange[1]:
+				changed, distance = changedRange[1], loc.line-changedRange[1]
+			}
+			if !nearest.known || distance < nearest.distance {
+				nearest = rcChangeDistance{path: loc.path, line: loc.line, known: true, changed: changed, distance: distance}
+			}
 		}
 	}
-	return false
+	return nearest, true
 }
