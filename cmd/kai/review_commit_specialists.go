@@ -132,8 +132,9 @@ func rcStopSpecialists(runs []rcSpecialistRun) {
 // rcAwaitSpecialists waits for every specialist under one shared deadline
 // (rcSecondFinderGrace past the main finder) and returns the bullets that keep
 // the output contract, and which specialists proposed each (keyed by
-// rcFinderKeyOnly), for the finding's origin stage.
-func rcAwaitSpecialists(runs []rcSpecialistRun) (kept []string, by map[string][]string) {
+// rcFinderKeyOnly), for the finding's origin stage. trace records every
+// bullet they wrote and the ones the contract dropped (nil records nothing).
+func rcAwaitSpecialists(runs []rcSpecialistRun, trace *rcTrace) (kept []string, by map[string][]string) {
 	if len(runs) == 0 {
 		return nil, nil
 	}
@@ -151,7 +152,11 @@ func rcAwaitSpecialists(runs []rcSpecialistRun) (kept []string, by map[string][]
 		}
 		good, dropped := rcSpecialistContractFilter(r.Issues)
 		fmt.Fprintf(os.Stderr, "  specialist %s: %d issue(s), %d kept, %d without trigger/evidence dropped, in %s\n",
-			run.stage, len(r.Issues), len(good), dropped, r.Elapsed.Round(time.Second))
+			run.stage, len(r.Issues), len(good), len(dropped), r.Elapsed.Round(time.Second))
+		trace.propose(run.stage, r.Model, r.Issues)
+		for _, bullet := range dropped {
+			trace.dropByParser(run.stage, bullet, "no trigger or no evidence")
+		}
 		for _, g := range good {
 			kept = append(kept, g)
 			if by == nil {
@@ -190,13 +195,13 @@ func rcAwaitSpecialists(runs []rcSpecialistRun) (kept []string, by map[string][]
 }
 
 // rcSpecialistContractFilter keeps the bullets that name a trigger and cite
-// evidence.
-func rcSpecialistContractFilter(issues []string) (kept []string, dropped int) {
+// evidence, and returns the others apart.
+func rcSpecialistContractFilter(issues []string) (kept, dropped []string) {
 	for _, is := range issues {
 		if rcSpecialistBulletRe.MatchString(is) {
 			kept = append(kept, is)
 		} else {
-			dropped++
+			dropped = append(dropped, is)
 		}
 	}
 	return kept, dropped

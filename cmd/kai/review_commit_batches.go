@@ -243,7 +243,8 @@ func rcMergeBatches(batches [][]string, decisions []string, results []*rcChallen
 		if errs[i] != nil || r == nil {
 			fmt.Fprintf(os.Stderr, "  challenge: batch %d of %d failed (%v) — its %d allegation(s) are listed as not verified\n", i+1, len(batches), errs[i], len(batch))
 			for _, is := range batch {
-				merged.Allegations = append(merged.Allegations, rcAllegationResult{Issue: is, Status: rcStatusUnresolved, Reason: fmt.Sprintf("the check for this allegation's batch did not complete (%v)", errs[i]), unchecked: true})
+				merged.Allegations = append(merged.Allegations, rcAllegationResult{Issue: is, Status: rcStatusUnresolved, Reason: fmt.Sprintf("the check for this allegation's batch did not complete (%v)", errs[i]), unchecked: true,
+					record: rcStageRecord{batch: i + 1, batches: len(batches)}})
 			}
 			continue
 		}
@@ -251,6 +252,7 @@ func rcMergeBatches(batches [][]string, decisions []string, results []*rcChallen
 		// numbers allegations across all of them.
 		offset := len(merged.Allegations)
 		for _, a := range r.Allegations {
+			a.record.batch, a.record.batches = i+1, len(batches)
 			if m := rcDuplicateOfRe.FindStringSubmatch(a.Reason); m != nil {
 				if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(batch) {
 					a.DuplicateOf = offset + n
@@ -375,6 +377,7 @@ func rcWithholdUnsettledSweep(res *rcChallengeResult, sweep []string) int {
 		if a.Status == rcStatusUnresolved && !a.unchecked && fromSweep[rcIssueKey(a.Issue)] {
 			res.Allegations[i].Status = rcStatusRefuted
 			res.Allegations[i].Reason = "withheld: a sweep proposal the check could not settle (" + a.Reason + ")"
+			res.Allegations[i].record.withheld = true
 			n++
 		}
 	}
