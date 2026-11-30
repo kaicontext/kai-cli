@@ -101,6 +101,7 @@ type rcSecondFinder struct {
 	ch     chan rcFinderResult
 	cancel context.CancelFunc
 	model  string
+	extra  time.Duration // added to rcSecondFinderGrace when it starts after the main finder
 }
 
 // rcFinderResult is what the second finder hands back.
@@ -112,8 +113,9 @@ type rcFinderResult struct {
 	Err     error
 }
 
-// rcStartSecondFinder runs a second review agent beside the first, on the
-// finder2 model, with the same prompt, tools and deadline. It keeps no session
+// rcStartSecondFinder runs a second review agent beside the first (or after
+// it, through rcStartSeededFinder), on the finder2 model, with the same
+// prompt, tools and deadline. It keeps no session
 // (so it cannot contend with the first agent's) and gets no coverage gate; if
 // it ends without a coda, one is written from its transcript. A nil channel
 // means the stage is off or would duplicate the main finder.
@@ -167,6 +169,51 @@ func rcStartSecondFinder(runCtx, concludeCtx context.Context, opts agent.Options
 	return sf
 }
 
+// rcFinder2AfterMain (KAI_REVIEW_FINDER2_AFTER_MAIN=on) starts the second
+// finder once the main finder is done, seeded with what it read, instead of
+// beside it.
+var rcFinder2AfterMain = strings.EqualFold(strings.TrimSpace(os.Getenv("KAI_REVIEW_FINDER2_AFTER_MAIN")), "on")
+
+// rcStartSeededFinder starts the second finder after the main finder, with the
+// main finder's tool results in its context so it need not fetch them again.
+// It runs on what is left of the review's deadline; nil when nothing is left.
+func rcStartSeededFinder(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider, transcript []message.Message, left time.Duration) *rcSecondFinder {
+	if left <= 0 {
+		fmt.Fprintf(os.Stderr, "  second finder: no time left after the main finder — skipped\n")
+		rcNotePartial(rcFinderFailed(rcStageFinder2))
+		return nil
+	}
+	if seed := rcFinderSeed(transcript); seed != "" {
+		opts.InjectedContext = strings.TrimSpace(opts.InjectedContext + "\n\n" + seed)
+	}
+	opts.SoftTimeBudget = min(opts.SoftTimeBudget, left)
+	sf := rcStartSecondFinder(runCtx, concludeCtx, opts, prov)
+	if sf != nil {
+		sf.extra = left
+	}
+	return sf
+}
+
+// rcFinderSeed renders the tool results a finder gathered, without its own
+// reasoning or answer, so the next finder reads the same code but forms its
+// own view of it.
+func rcFinderSeed(transcript []message.Message) string {
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, src := range rcChallengeSources(transcript) {
+		if src.Tool == "" || seen[src.Text] {
+			continue
+		}
+		seen[src.Text] = true
+		b.WriteString("\n---\n")
+		b.WriteString(strings.TrimRight(src.Text, "\n"))
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "ALREADY READ FOR THIS REVIEW (tool calls and their results; use them instead of repeating the calls):" + b.String()
+}
+
 // rcStopSecondFinder ends a second finder whose review will not be used.
 func rcStopSecondFinder(sf *rcSecondFinder) {
 	if sf != nil {
@@ -184,7 +231,7 @@ func rcAwaitSecondFinder(sf *rcSecondFinder) rcFinderResult {
 	var r rcFinderResult
 	select {
 	case r = <-sf.ch:
-	case <-time.After(rcSecondFinderGrace):
+	case <-time.After(rcSecondFinderGrace + sf.extra):
 		sf.cancel()
 		fmt.Fprintf(os.Stderr, "  second finder (%s) still running %s after the main finder — continuing without it\n", sf.model, rcSecondFinderGrace)
 		rcNotePartial(rcFinderFailed(rcStageFinder2))

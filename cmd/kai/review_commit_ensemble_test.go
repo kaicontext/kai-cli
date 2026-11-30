@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/message"
 )
 
 func TestSelectionPublishesTheChosenDefectsInOrder(t *testing.T) {
@@ -308,5 +313,64 @@ func TestSelectionRankAndSeverityAreRecorded(t *testing.T) {
 	got := []string{res.Allegations[0].Severity, res.Allegations[1].Severity, res.Allegations[2].Severity, res.Allegations[3].Severity}
 	if got[0] != "high" || got[1] != "low" || got[2] != "" || got[3] != "" {
 		t.Errorf("severities = %q, want [high low  ] (none for untagged or nit)", got)
+	}
+}
+
+// The seed carries what the main finder read, never what it concluded: its
+// reasoning and answer would anchor the second finder on the first's verdict.
+func TestFinderSeedKeepsToolResultsOnly(t *testing.T) {
+	view := message.ToolCall{ID: "1", Name: "kai_view", Input: `{"file_path":"a.go"}`}
+	again := message.ToolCall{ID: "2", Name: "kai_view", Input: `{"file_path":"a.go"}`}
+	grep := message.ToolCall{ID: "3", Name: "kai_grep", Input: `{"query":"Sum"}`}
+	transcript := []message.Message{
+		{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: "review this diff"}}},
+		{Role: message.RoleAssistant, Parts: []message.ContentPart{message.TextContent{Text: "I suspect an overflow"}, view, again, grep}},
+		{Role: message.RoleUser, Parts: []message.ContentPart{
+			message.ToolResult{ToolCallID: "1", Name: "kai_view", Content: "1: func Sum() {}"},
+			message.ToolResult{ToolCallID: "2", Name: "kai_view", Content: "1: func Sum() {}"},
+			message.ToolResult{ToolCallID: "3", Name: "kai_grep", Content: "no matches", IsError: true},
+		}},
+		{Role: message.RoleAssistant, Parts: []message.ContentPart{message.TextContent{Text: "ISSUES: a.go:1 — overflow"}}},
+	}
+	seed := rcFinderSeed(transcript)
+	if !strings.Contains(seed, "1: func Sum() {}") {
+		t.Fatalf("the file read is missing from the seed:\n%s", seed)
+	}
+	if n := strings.Count(seed, "1: func Sum() {}"); n != 1 {
+		t.Errorf("a repeated read is seeded %d times, want once", n)
+	}
+	for _, leak := range []string{"review this diff", "I suspect", "ISSUES", "no matches"} {
+		if strings.Contains(seed, leak) {
+			t.Errorf("seed carries %q, which is not a successful tool result:\n%s", leak, seed)
+		}
+	}
+	if got := rcFinderSeed(transcript[:1]); got != "" {
+		t.Errorf("a run that read nothing seeds nothing; got %q", got)
+	}
+}
+
+func TestSeededFinderSkippedWithNoTimeLeft(t *testing.T) {
+	rcRunStart(rcRisk{}, rcProfileNone, nil)
+	if sf := rcStartSeededFinder(context.Background(), context.Background(), agent.Options{}, nil, nil, 0); sf != nil {
+		t.Fatal("a finder with no time left must not start")
+	}
+	if !slices.Contains(rcPartialReasons(), rcFinderFailed(rcStageFinder2)) {
+		t.Errorf("skipping finder2 must mark the review partial; reasons %v", rcPartialReasons())
+	}
+}
+
+// A finder started after the main one waits out its own run, not just the
+// grace a finder running beside the main one gets.
+func TestSeededFinderWaitIncludesItsRun(t *testing.T) {
+	old := rcSecondFinderGrace
+	rcSecondFinderGrace = 10 * time.Millisecond
+	defer func() { rcSecondFinderGrace = old }()
+	sf := &rcSecondFinder{ch: make(chan rcFinderResult, 1), cancel: func() {}, model: "m", extra: time.Second}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		sf.ch <- rcFinderResult{Model: "m", Raw: "r", Issues: []string{"a.go:1 — x"}}
+	}()
+	if r := rcAwaitSecondFinder(sf); len(r.Issues) != 1 {
+		t.Errorf("a seeded finder inside its run time was left behind: %+v", r)
 	}
 }
