@@ -260,8 +260,15 @@ var reviewCommitCmd = &cobra.Command{
 		"--deep is the grounded review: the agent harness with the graph, kai_callers / kai_dependents /\n" +
 		"kai_context and web search, on a 9-minute soft budget. It is what confirms a concern is real and\n" +
 		"reachable, and it requires a captured graph (`kai capture`). In CI both run — the fast pass posts\n" +
-		"first and --deep supersedes it in place.",
-	Args: cobra.ExactArgs(1),
+		"first and --deep supersedes it in place.\n\n" +
+		"--local runs the review on your own model API key instead of your Kai account, for checking a\n" +
+		"change before you push it. The key is ANTHROPIC_API_KEY, OPENROUTER_API_KEY or OPENAI_API_KEY,\n" +
+		"looked for in that order; --local-provider picks one. With no commit named it reviews this\n" +
+		"branch's unpushed commits plus your uncommitted work. An Anthropic or OpenRouter key runs Claude\n" +
+		"models; an OpenAI key runs GPT-5.4 mini and GPT-5.4, which the review has not been benchmarked on.\n" +
+		"The estimated cost is printed first, and the run stops at a spending cap (--max-cost). Your diff,\n" +
+		"the review and your key are not sent to Kai.",
+	Args: rcReviewCommitArgs,
 	RunE: runReviewCommit,
 }
 
@@ -275,7 +282,21 @@ func init() {
 	// still passes it fails fast and tolerated instead of on an unknown flag.
 	reviewCommitCmd.Flags().BoolVar(&reviewCommitFast, "fast", false, "shallow first pass over the diff (the default without flags; an explicit --fast refuses unless KAI_REVIEW_QUICK_PASS=1)")
 	reviewCommitCmd.Flags().BoolVar(&reviewCommitDeep, "deep", false, "the grounded review: agent harness + graph, minutes not seconds — requires `kai capture`")
+	reviewCommitCmd.Flags().BoolVar(&reviewCommitLocal, "local", false, "run on your own model API key (ANTHROPIC_API_KEY, OPENROUTER_API_KEY or OPENAI_API_KEY), not your Kai account; with no commit, reviews unpushed and uncommitted work")
+	reviewCommitCmd.Flags().StringVar(&reviewCommitLocalProvider, "local-provider", "", "with --local: whose key to run on (anthropic, openrouter or openai); default is the first of those whose key is set")
+	reviewCommitCmd.Flags().Float64Var(&reviewCommitMaxCost, "max-cost", 0, "with --local: stop the review once it has spent this many US dollars (default 0.50 fast, 5.00 deep)")
+	reviewCommitCmd.Flags().BoolVar(&reviewCommitYes, "yes", false, "with --local --deep: start without asking")
+	reviewCommitCmd.Flags().BoolVar(&reviewCommitEstimate, "estimate", false, "with --local: print the estimated cost and stop, without calling a model")
 	rootCmd.AddCommand(reviewCommitCmd)
+}
+
+// rcReviewCommitArgs is one commit, except that a local review may name none
+// and review the working tree.
+func rcReviewCommitArgs(cmd *cobra.Command, args []string) error {
+	if reviewCommitLocal && len(args) == 0 {
+		return nil
+	}
+	return cobra.ExactArgs(1)(cmd, args)
 }
 
 func runReviewCommit(cmd *cobra.Command, args []string) error {
@@ -283,8 +304,36 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ref := args[0]
 	cwd, _ := os.Getwd()
+	if !reviewCommitLocal && (reviewCommitMaxCost != 0 || reviewCommitYes || reviewCommitEstimate || reviewCommitLocalProvider != "") {
+		return fmt.Errorf("--max-cost, --yes, --estimate and --local-provider belong to a local review; add --local")
+	}
+	var ref string
+	localWorkingTree := false
+	if reviewCommitLocal {
+		// The key first: every later step is wasted without one. An estimate
+		// calls nothing, so it needs none.
+		backend, alsoSet, err := rcLocalPick(reviewCommitLocalProvider)
+		if err != nil {
+			return err
+		}
+		rcLocalActive = backend
+		if !reviewCommitEstimate {
+			if err := rcLocalCheckKey(backend); err != nil {
+				return err
+			}
+		}
+		if len(alsoSet) > 0 {
+			fmt.Fprintf(os.Stderr, "  using %s; %s is also set (choose with --local-provider)\n", backend.keyEnv, strings.Join(alsoSet, ", "))
+		}
+		r, base, made, err := rcLocalTarget(args, reviewCommitBase)
+		if err != nil {
+			return err
+		}
+		ref, reviewCommitBase, localWorkingTree = r, base, made
+	} else {
+		ref = args[0]
+	}
 
 	// The fast pass is the default review. --deep opts into the grounded one;
 	// --fast is the explicit spelling of the default. Asking for both is a
@@ -356,6 +405,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			len(rangeSubjects), reviewCommitBase, rcShort(hash))
 	}
 	diff, rawDiff := rcCommitDiff(reviewCommitBase, ref, maxReviewCommitDiffBytes)
+	if strings.TrimSpace(diff) == "" && reviewCommitLocal && len(args) == 0 {
+		return fmt.Errorf("nothing to review: no unpushed or uncommitted changes against %s", reviewCommitBase)
+	}
 	if strings.TrimSpace(diff) == "" {
 		return fmt.Errorf("commit %s has an empty diff (merge commit? try a child, or pass --base)", rcShort(hash))
 	}
@@ -379,8 +431,13 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	//
 	// A --fast run in an uncaptured repo has no graph to walk; the panel is
 	// simply absent, which is honest for a pass that read no callers.
+	//
+	// The set can exist with no graph behind it: a clone of a repository that
+	// is registered with Kai (a committed .kai.yaml) on a machine where
+	// `kai init` was never run. That is the usual state of a teammate's
+	// checkout, and walking a nil graph there crashed the review.
 	var blast finding.Blast
-	if set != nil {
+	if set != nil && set.Primary() != nil && set.Primary().DB != nil {
 		b, berr := reviewanalyze.BlastFor(ctx, set.Primary().DB, changedPaths, "")
 		if berr != nil {
 			fmt.Fprintf(os.Stderr, "  blast radius unavailable: %v\n", berr)
@@ -403,7 +460,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "  pre-review risk %s → %s\n", risk, profile)
 	}
-	if err := rcLoadProfileForRisk(reviewCommitBase, risk); err != nil {
+	if reviewCommitLocal {
+		// A local review's models are its own (review_local.go): no job's or
+		// benchmark's profile applies to a run on somebody's own key.
+		rcActiveProfile = rcLocalProfile()
+	} else if err := rcLoadProfileForRisk(reviewCommitBase, risk); err != nil {
 		return err
 	}
 	// The repository's own review rules, from the same base branch
@@ -415,12 +476,44 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(os.Stderr, line)
 	}
 
-	prov, model, provKind, perr := rcReviewProvider()
-	if perr != nil {
-		return perr
-	}
-	if prov == nil {
-		return fmt.Errorf("no LLM provider available (run `kai login`)")
+	var prov provider.Provider
+	var model string
+	var provKind provider.Kind
+	if reviewCommitLocal {
+		// The fast pass calls one model. The deep review calls its own and,
+		// to summarise a long conversation, the fast one.
+		lb := rcLocalActive
+		models := []string{lb.fast}
+		if !fast {
+			models = []string{lb.deep, lb.fast}
+			if rcSummaryModel() == "" {
+				os.Setenv("KAI_REVIEW_SUMMARY_MODEL", lb.fast)
+			}
+		}
+		capUSD := rcLocalCap(!fast)
+		est := rcLocalEstimate(!fast, len(diff), len(files))
+		if reviewCommitEstimate {
+			return rcLocalPrintEstimate(cmd.OutOrStdout(), !fast, est, capUSD, models, reviewCommitBase, len(files))
+		}
+		meter, err := rcLocalProvider(models, capUSD)
+		if err != nil {
+			return err
+		}
+		if err := rcLocalConfirm(!fast, est, capUSD, models); err != nil {
+			return err
+		}
+		prov, model, provKind = meter, lb.deep, lb.kind
+		rcLocalRun = &rcLocalState{backend: lb, meter: meter, models: models, base: reviewCommitBase, workingTree: localWorkingTree}
+		defer rcLocalRun.printSpend()
+	} else {
+		var perr error
+		prov, model, provKind, perr = rcReviewProvider()
+		if perr != nil {
+			return perr
+		}
+		if prov == nil {
+			return fmt.Errorf("no LLM provider available (run `kai login`)")
+		}
 	}
 	model = rcStageModel(rcStageMain, model)
 	stageModels := map[string]string{
@@ -459,7 +552,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// The pull request description a person would write, asked for beside the
 	// review (review_commit_description.go); only a bundle carries it.
 	var collectDescription func(time.Duration) string
-	if reviewCommitFormat == "json" {
+	// Not on a local review: it is a call the person paying did not ask for,
+	// and there is no pull request yet to describe.
+	if reviewCommitFormat == "json" && !reviewCommitLocal {
 		collectDescription = rcStartDescription(ctx, prov, rcStageModel(rcStageIntent, model), authorContext, diff)
 	}
 
@@ -737,7 +832,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// which means there is no review at all.
 			Partial        *bool     `json:"partial,omitempty"`
 			PartialReasons *[]string `json:"partialReasons,omitempty"`
-		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), run, partial, partialReasons}, "", "  ")
+			// Local is present only on a review run with --local: the models
+			// it was allowed, what it spent and what it compared against
+			// (review_local.go).
+			Local *rcLocalReport `json:"local,omitempty"`
+		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), run, partial, partialReasons, rcLocalRun.report()}, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshaling finding: %w", err)
 		}
@@ -1389,8 +1488,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		extra := append(append([]rcSource(nil), sw.Sources...), rcNpmChallengeSources(npmSrc)...)
 		extra = append(extra, rcRulesChallengeSources(changed)...)
-		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, rcChallengeSources(transcript), extra, rcConfiguredSandbox())
+		checkSources, sandbox := rcChallengeSources(transcript), rcConfiguredSandbox()
+		var checkInput *rcCheckInput
+		if rcSaveCheckInputOn() {
+			checkInput = rcNewCheckInput(publicationCtx, gateModel, raw, checkSources, extra, sandbox != nil, sw.Issues)
+		}
+		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox)
 		if err == nil {
+			res.CheckInput = checkInput
 			if n := rcWithholdUnsettledSweep(res, sw.Issues); n > 0 {
 				fmt.Fprintf(os.Stderr, "  sweep: %d proposal(s) the check could not settle were withheld\n", n)
 			}

@@ -299,6 +299,9 @@ type rcChallengeResult struct {
 	// Selection records the selection step's limits for this review; nil when
 	// it did not run.
 	Selection *rcSelectionRecord `json:"selection,omitempty"`
+	// CheckInput is what the check was given, saved only with
+	// KAI_REVIEW_SAVE_CHECK_INPUT on (review_commit_checkinput.go).
+	CheckInput *rcCheckInput `json:"checkInput,omitempty"`
 
 	// What the answer said about coverage and the verdict, kept so batches of
 	// one draft (rcChallengeBatches) can be reassembled into one review.
@@ -994,9 +997,8 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 //
 // The feedback restates the rules rather than echoing the Go error alone:
 // "cannot unmarshal string into field checks of type rcIssueCheck" names an
-// internal type the model has never seen, and "omitted reasoning, duplicated a
-// check, or checked an unknown issue" does not say which of the three it was.
-// Stating all the rules costs nothing and covers every branch.
+// internal type the model has never seen. Stating all the rules costs nothing
+// and covers every branch.
 func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID string, issues, decisions []string, sources []rcSource, cause error) (*rcChallengeResult, error) {
 	fmt.Fprintf(os.Stderr, "  challenge submission rejected (%v); requesting one corrected resubmission within the remaining deadline…\n", cause)
 	feedback := fmt.Sprintf("Your submission was rejected: %v.\n\n"+
@@ -1150,7 +1152,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 	keys := map[string][]int{}
 	for i, issue := range issues {
 		index[issue] = i
-		keys[rcIssueKey(issue)] = append(keys[rcIssueKey(issue)], i)
+		keys[rcEchoKey(issue)] = append(keys[rcEchoKey(issue)], i)
 	}
 	// A cosmetic key stands in for its bullet only when no other bullet
 	// shares it; an ambiguous key could file one bullet's verdict under
@@ -1167,14 +1169,23 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 		id, known := index[check.Issue]
 		if !known {
 			// A model that re-quotes the bullet with other backticks, quotes,
-			// spacing or trailing punctuation is still checking that bullet.
+			// spacing, backslash escaping or trailing punctuation is still
+			// checking that bullet.
 			// Exact echo was the only accepted form, and one cosmetic
 			// difference rejected a whole batch (openai/gpt-5.4-mini,
 			// 2026-09-28).
-			id, known = cosmetic[rcIssueKey(check.Issue)]
+			id, known = cosmetic[rcEchoKey(check.Issue)]
 		}
-		if !known || seen[id] || strings.TrimSpace(check.Reason) == "" {
-			return nil, nil, fmt.Errorf("challenge omitted reasoning, duplicated a check, or checked an unknown issue")
+		// Each rule gets its own message, naming the check: the correction
+		// feedback carries it, and one message for all three left the
+		// keycloak__PR37429 drops (kai-bench run62, run65) undiagnosable.
+		switch {
+		case !known:
+			return nil, nil, fmt.Errorf("challenge check %d checked an unknown issue (not copied exactly from a bullet in ISSUES TO CHECK): %q", checkIndex+1, rcClip(check.Issue, 160))
+		case seen[id]:
+			return nil, nil, fmt.Errorf("challenge check %d duplicated the check of issue %d", checkIndex+1, id+1)
+		case strings.TrimSpace(check.Reason) == "":
+			return nil, nil, fmt.Errorf("challenge check %d omitted reasoning", checkIndex+1)
 		}
 		seen[id] = true
 		check.Issue = issues[id]
@@ -1493,6 +1504,14 @@ func rcIssueKey(issue string) string {
 	s = strings.NewReplacer("`", "", "\u201c", "\"", "\u201d", "\"", "\u2018", "'", "\u2019", "'", "**", "", "\u2014", "-", "\u2013", "-").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimRight(s, " .;:")
+}
+
+// rcEchoKey is rcIssueKey without backslashes, for matching a check to its
+// bullet only. A bullet quoting `\\.properties` must be sent back as four
+// backslashes inside the JSON tool call; a check that sent two was rejected,
+// and its batch dropped (keycloak__PR37429, kai-bench run62 and run65).
+func rcEchoKey(issue string) string {
+	return strings.ReplaceAll(rcIssueKey(issue), `\`, "")
 }
 
 // rcPublishBar is the confidence a defect of each impact needs to be
