@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -38,15 +39,36 @@ func noColor(t *testing.T) {
 	t.Cleanup(func() { stderrColor = prev })
 }
 
+// lockedBuffer is a bytes.Buffer a test can read while a running animation
+// writes to it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(data)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestProgressBarShowsNothingUntilStart(t *testing.T) {
 	for _, animate := range []bool{false, true} {
-		var buf bytes.Buffer
-		graphProgressBar := newTestProgressBar(&buf, "Building semantic graph", 20, animate)
-		if buf.Len() != 0 {
-			t.Fatalf("animate=%v: printed before start: %q", animate, buf.String())
+		var out lockedBuffer
+		graphProgressBar := newTestProgressBar(&out, "Building semantic graph", 20, animate)
+		if printed := out.String(); printed != "" {
+			t.Fatalf("animate=%v: printed before start: %q", animate, printed)
 		}
 		graphProgressBar.start()
-		if buf.Len() == 0 {
+		// With animate the animation is running now, so out is read under
+		// its lock.
+		if printed := out.String(); printed == "" {
 			t.Fatalf("animate=%v: start printed nothing", animate)
 		}
 		graphProgressBar.finish(nil)
