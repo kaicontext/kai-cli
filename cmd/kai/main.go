@@ -15,6 +15,7 @@ import (
 	"io"
 	"kai/internal/config"
 	"kai/internal/kitlauncher"
+	"kai/internal/terminal"
 	tuierrors "kai/internal/tui/errors"
 	"net/http"
 	"net/url"
@@ -5055,7 +5056,8 @@ var initMode bool
 //     recorded the commit with an older version of the file.
 var captureTrunkOnly bool
 
-// ANSI color helpers for init output. Respect NO_COLOR and non-TTY stderr.
+// ANSI color helpers for init output. Respect NO_COLOR, and colour only an
+// interactive terminal: not a pipe, a file or a TERM=dumb terminal.
 var stderrColor bool
 
 // stdoutColor reports whether stdout should receive ANSI color. Used by
@@ -5067,10 +5069,10 @@ func initColors() {
 	if os.Getenv("NO_COLOR") != "" {
 		return
 	}
-	if fi, err := os.Stderr.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+	if terminal.IsInteractive(os.Stderr) {
 		stderrColor = true
 	}
-	if fi, err := os.Stdout.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+	if terminal.IsInteractive(os.Stdout) {
 		stdoutColor = true
 	}
 }
@@ -12499,8 +12501,8 @@ func padOrTruncate(s string, w int) string {
 	return s + strings.Repeat(" ", w-len(s))
 }
 
-// blameColorer emits ANSI codes when stdout is a TTY and NO_COLOR is unset.
-// Agent colors roughly match the homepage animation palette.
+// blameColorer emits ANSI codes when stdout is an interactive terminal and
+// NO_COLOR is unset. Agent colors roughly match the homepage animation palette.
 type blameColorer struct {
 	enabled bool
 }
@@ -12509,11 +12511,7 @@ func newBlameColorer() *blameColorer {
 	if os.Getenv("NO_COLOR") != "" {
 		return &blameColorer{enabled: false}
 	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return &blameColorer{enabled: false}
-	}
-	return &blameColorer{enabled: (fi.Mode() & os.ModeCharDevice) != 0}
+	return &blameColorer{enabled: terminal.IsInteractive(os.Stdout)}
 }
 
 func (c *blameColorer) wrap(code, s string) string {

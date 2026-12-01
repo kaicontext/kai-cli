@@ -39,3 +39,20 @@ func TestIsInteractivePipe(t *testing.T) {
 		t.Fatal("a pipe counted as interactive")
 	}
 }
+
+// The null device is a character device but not a terminal, so it isn't
+// interactive. Colour used to be decided by the character-device bit alone.
+func TestIsInteractiveNullDevice(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	nullDevice, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = nullDevice.Close() // test cleanup; nothing to report
+	})
+
+	if IsInteractive(nullDevice) {
+		t.Fatalf("%s counted as interactive", os.DevNull)
+	}
+}
