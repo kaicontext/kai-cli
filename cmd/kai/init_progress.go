@@ -115,11 +115,9 @@ func (p *progressBar) finish(err error) {
 		cr, eol = "\r", "\033[K"
 	}
 	if err != nil {
-		msg := err.Error()
-		if len(msg) > 60 {
-			msg = msg[:57] + "..."
-		}
-		fmt.Fprintf(p.w, "%s  %s %s %s%s\n", cr, cRed("✗"), p.label, cDim(msg), eol)
+		// One line of at most 60 characters, cut between characters.
+		errorText := truncForLog(err.Error(), 60)
+		fmt.Fprintf(p.w, "%s  %s %s %s%s\n", cr, cRed("✗"), p.label, cDim(errorText), eol)
 		return
 	}
 	fmt.Fprintf(p.w, "%s  %s %s%s\n", cr, cGreen("✓"), p.label, eol)

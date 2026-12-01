@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 // newTestProgressBar builds a progress bar that writes to w, animated or
@@ -131,6 +132,25 @@ func TestProgressBarPlainFailureStopsWhereItGot(t *testing.T) {
 		"  Importing git history... 0%",
 		"  Importing git history... 40%",
 		"  ✗ Importing git history reading commit abc: bad object",
+	})
+}
+
+// A long error is cut to 60 characters between two characters, not inside
+// one, and kept on one line.
+func TestProgressBarPlainLongError(t *testing.T) {
+	noColor(t)
+	var buf bytes.Buffer
+	importProgressBar := newTestProgressBar(&buf, "Importing git history", 20, false)
+	importProgressBar.start()
+	importProgressBar.finish(errors.New("reading commit abc:\n" + strings.Repeat("ł", 70)))
+
+	out := buf.String()
+	if !utf8.ValidString(out) {
+		t.Fatalf("output is not valid UTF-8: %q", out)
+	}
+	assertLines(t, plainLines(t, out), []string{
+		"  Importing git history... 0%",
+		"  ✗ Importing git history reading commit abc: " + strings.Repeat("ł", 39) + "…",
 	})
 }
 
