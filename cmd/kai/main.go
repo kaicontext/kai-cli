@@ -15,6 +15,7 @@ import (
 	"io"
 	"kai/internal/config"
 	"kai/internal/kitlauncher"
+	"kai/internal/terminal"
 	tuierrors "kai/internal/tui/errors"
 	"net/http"
 	"net/url"
@@ -439,7 +440,7 @@ Examples:
 		if importAll {
 			importMaxCommits = 999999
 		}
-		return runGitImport(db)
+		return runGitImport(db, nil)
 	},
 }
 
@@ -5060,7 +5061,8 @@ var initMode bool
 //     recorded the commit with an older version of the file.
 var captureTrunkOnly bool
 
-// ANSI color helpers for init output. Respect NO_COLOR and non-TTY stderr.
+// ANSI color helpers for init output. Respect NO_COLOR, and colour only an
+// interactive terminal: not a pipe, a file or a TERM=dumb terminal.
 var stderrColor bool
 
 // stdoutColor reports whether stdout should receive ANSI color. Used by
@@ -5072,10 +5074,10 @@ func initColors() {
 	if os.Getenv("NO_COLOR") != "" {
 		return
 	}
-	if fi, err := os.Stderr.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+	if terminal.IsInteractive(os.Stderr) {
 		stderrColor = true
 	}
-	if fi, err := os.Stdout.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+	if terminal.IsInteractive(os.Stdout) {
 		stdoutColor = true
 	}
 }
@@ -5106,90 +5108,6 @@ func cDim(s string) string {
 		return s
 	}
 	return "\033[2m" + s + "\033[0m"
-}
-
-// spinner runs an animated gradient pulse on stderr while work happens.
-// A soft glow bounces across a short bar — subtle, not flashy.
-//
-//	stop := spinner("Building semantic graph")
-//	err := doWork()
-//	stop(err)
-func spinner(label string) func(error) {
-	const barWidth = 16
-	const pulseHalf = 3
-
-	// Soft blue gradient — visible but not loud
-	pulseColors := []string{"240", "246", "74", "81", "74", "246"}
-	dimColor := "238"
-
-	iabs := func(x int) int {
-		if x < 0 {
-			return -x
-		}
-		return x
-	}
-
-	renderBar := func(pos int) string {
-		var b strings.Builder
-		for i := 0; i < barWidth; i++ {
-			dist := iabs(i - pos)
-			if dist > pulseHalf {
-				if stderrColor {
-					fmt.Fprintf(&b, "\033[38;5;%sm─\033[0m", dimColor)
-				} else {
-					b.WriteRune('─')
-				}
-			} else {
-				lvl := pulseHalf - dist
-				idx := lvl * (len(pulseColors) - 1) / pulseHalf
-				if stderrColor {
-					fmt.Fprintf(&b, "\033[38;5;%sm─\033[0m", pulseColors[idx])
-				} else {
-					b.WriteRune('━')
-				}
-			}
-		}
-		return b.String()
-	}
-
-	// Render first frame immediately so it's visible even for fast tasks
-	fmt.Fprintf(os.Stderr, "\r  %s %s\033[K", renderBar(0), label)
-
-	done := make(chan struct{})
-	go func() {
-		pos := 1
-		dir := 1
-		for {
-			select {
-			case <-done:
-				return
-			default:
-				time.Sleep(45 * time.Millisecond)
-				fmt.Fprintf(os.Stderr, "\r  %s %s\033[K", renderBar(pos), label)
-				pos += dir
-				if pos >= barWidth-1 {
-					dir = -1
-				} else if pos <= 0 {
-					dir = 1
-				}
-			}
-		}
-	}()
-
-	return func(err error) {
-		close(done)
-		time.Sleep(50 * time.Millisecond)
-
-		if err != nil {
-			errMsg := err.Error()
-			if len(errMsg) > 60 {
-				errMsg = errMsg[:57] + "..."
-			}
-			fmt.Fprintf(os.Stderr, "\r  %s %s %s\033[K\n", cRed("✗"), label, cDim(errMsg))
-		} else {
-			fmt.Fprintf(os.Stderr, "\r  %s %s\033[K\n", cGreen("✓"), label)
-		}
-	}
 }
 
 // personalSlug derives the personal-org slug from an email's local-part
@@ -5905,9 +5823,10 @@ CREATE INDEX IF NOT EXISTS authorship_file ON authorship_ranges(snapshot_id, fil
 		if !initNoHistory {
 			if countOut, err := exec.Command("git", "rev-list", "--count", "HEAD").Output(); err == nil {
 				if count, _ := strconv.Atoi(strings.TrimSpace(string(countOut))); count > 0 {
-					stop := spinner("Importing git history")
-					importErr := runGitImport(db)
-					stop(importErr)
+					importProgressBar := newProgressBar("Importing git history", 20)
+					importProgressBar.start()
+					importErr := runGitImport(db, importProgressBar)
+					importProgressBar.finish(importErr)
 				}
 			}
 		}
@@ -5926,9 +5845,10 @@ CREATE INDEX IF NOT EXISTS authorship_file ON authorship_ranges(snapshot_id, fil
 	}
 
 	// ── Step 4: Run first capture to build the semantic graph ──
-	stop := spinner("Building semantic graph")
-	captureErr := runCapture(cmd, []string{"."})
-	stop(captureErr)
+	graphProgressBar := newProgressBar("Building semantic graph", 20)
+	graphProgressBar.start()
+	captureErr := runCaptureWithProgress(cmd, []string{"."}, graphProgressBar)
+	graphProgressBar.finish(captureErr)
 
 	// --no-remote: stop after the local graph build. Skips signup/login,
 	// repo linking, and the automatic push — for users who want kai's
@@ -6156,9 +6076,10 @@ CREATE INDEX IF NOT EXISTS authorship_file ON authorship_ranges(snapshot_id, fil
 				writeRepoRegistrationMarker(serverURL, selectedOrg.Slug, projectName)
 
 				// Push the semantic graph automatically
-				stop := spinner("Pushing to kaicontext.com")
+				pushProgressBar := newProgressBar("Pushing to kaicontext.com", 0)
+				pushProgressBar.start()
 				pushErr := runPush(cmd, []string{"origin"})
-				stop(pushErr)
+				pushProgressBar.finish(pushErr)
 			}
 		}
 	}
@@ -6428,8 +6349,9 @@ func writeAIContextFiles() {
 	}
 }
 
-// runGitImport replays git history as semantic snapshots.
-func runGitImport(db *graph.DB) error {
+// runGitImport replays git history as semantic snapshots. A non-nil
+// importProgressBar is told after each commit how much of the import is done.
+func runGitImport(db *graph.DB, importProgressBar *progressBar) error {
 	// Get commit count
 	countOut, err := exec.Command("git", "rev-list", "--count", "HEAD").Output()
 	if err != nil {
@@ -6535,6 +6457,10 @@ func runGitImport(db *graph.DB) error {
 		// Store commit message for push
 		os.MkdirAll(kaiDir, 0755)
 		os.WriteFile(filepath.Join(kaiDir, "message"), []byte(msg), 0644)
+
+		if importProgressBar != nil {
+			importProgressBar.progress(float64(i+1) / float64(len(commits)))
+		}
 	}
 
 	if graphRefsErr == nil && lastImported != "" {
@@ -6952,7 +6878,14 @@ func acquireCaptureLock(kaiDir string) (func(), error) {
 // (no such process, permission denied — which on macOS also means
 // the process is gone for non-root callers since the PID has been
 // reused or freed).
-func runCapture(cmd *cobra.Command, args []string) (err error) {
+func runCapture(cmd *cobra.Command, args []string) error {
+	return runCaptureWithProgress(cmd, args, nil)
+}
+
+// runCaptureWithProgress is runCapture for kai init: a non-nil
+// graphProgressBar is told how much of the semantic graph build is done as
+// files are parsed.
+func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar *progressBar) (err error) {
 	te := telemetry.NewEvent("capture")
 	defer func() { finishCommand(te, err) }()
 
@@ -7166,6 +7099,13 @@ func runCapture(cmd *cobra.Command, args []string) (err error) {
 		debugf("Step 2/2: Analyzing...")
 		phaseStart = time.Now()
 		progress := func(current, total int, filename string) {
+			if graphProgressBar != nil {
+				// Parsing is the only part of the graph build that can be
+				// counted. It fills the first 80%; the import and call-edge
+				// passes after it take the rest, which finish reports.
+				graphProgressBar.progress(0.8 * float64(current) / float64(total))
+				return
+			}
 			if initMode {
 				return
 			}
@@ -12566,8 +12506,8 @@ func padOrTruncate(s string, w int) string {
 	return s + strings.Repeat(" ", w-len(s))
 }
 
-// blameColorer emits ANSI codes when stdout is a TTY and NO_COLOR is unset.
-// Agent colors roughly match the homepage animation palette.
+// blameColorer emits ANSI codes when stdout is an interactive terminal and
+// NO_COLOR is unset. Agent colors roughly match the homepage animation palette.
 type blameColorer struct {
 	enabled bool
 }
@@ -12576,11 +12516,7 @@ func newBlameColorer() *blameColorer {
 	if os.Getenv("NO_COLOR") != "" {
 		return &blameColorer{enabled: false}
 	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return &blameColorer{enabled: false}
-	}
-	return &blameColorer{enabled: (fi.Mode() & os.ModeCharDevice) != 0}
+	return &blameColorer{enabled: terminal.IsInteractive(os.Stdout)}
 }
 
 func (c *blameColorer) wrap(code, s string) string {
