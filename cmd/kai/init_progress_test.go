@@ -193,10 +193,3 @@ func TestProgressBarRepeatedCalls(t *testing.T) {
 		}
 	}
 }
-
-func TestStderrInteractiveDumbTerminal(t *testing.T) {
-	t.Setenv("TERM", "dumb")
-	if stderrInteractive() {
-		t.Fatal("TERM=dumb counted as interactive")
-	}
-}

@@ -7,19 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-isatty"
+	"kai/internal/terminal"
 )
-
-// stderrInteractive reports whether stderr is a terminal that can redraw a
-// line in place. TERM=dumb terminals (Emacs shell, some CI runners) are
-// terminals but don't honour the erase-line escape.
-func stderrInteractive() bool {
-	if os.Getenv("TERM") == "dumb" {
-		return false
-	}
-	fd := os.Stderr.Fd()
-	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
-}
 
 // progressBar shows the progress of one kai init task on stderr, from start
 // until finish.
@@ -59,7 +48,7 @@ func newProgressBar(label string, pctInterval int) *progressBar {
 		w:           os.Stderr,
 		label:       label,
 		pctInterval: pctInterval,
-		animate:     stderrInteractive(),
+		animate:     terminal.IsInteractive(os.Stderr),
 	}
 }
 
