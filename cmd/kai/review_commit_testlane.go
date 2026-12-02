@@ -189,6 +189,10 @@ type rcTestLaneConfig struct {
 	// RawDiff is the change's whole diff, for the skipped-test check.
 	RawDiff  string
 	RunAgent rcTestAgentRunner
+	// CallLog records the lane's one-shot calls with the review's others
+	// (review_commit_calls.go); nil records nothing. RunAgent records its
+	// own agent runs.
+	CallLog *rcCallLog
 }
 
 // rcTestLaneOutcome is what the lane's model stages hand back.
@@ -442,7 +446,7 @@ func (lane *rcTestLane) sameAsDefectAsk(ctx context.Context, prov provider.Provi
 	if lane == nil {
 		return nil
 	}
-	return rcTestSameAsk(ctx, prov, lane.config.CheckModel)
+	return rcTestSameAsk(ctx, prov, lane.config.CheckModel, lane.config.CallLog)
 }
 
 // stop cancels whatever the lane still has running. Safe at any time, on a

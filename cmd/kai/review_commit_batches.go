@@ -33,13 +33,13 @@ var (
 // rcChallengeBatches checks the draft's allegations in batches of at most
 // rcChallengeBatchSize and assembles one review from the results. A draft that
 // fits in one batch takes exactly the old path.
-func rcChallengeBatches(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
+func rcChallengeBatches(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) (*rcChallengeResult, error) {
 	prose, _, _, _, _, _ := rcParseReviewOutput(draft)
-	res, err := rcChallengeBatchesRaw(ctx, prov, model, draft, sources, extra, sandbox)
+	res, err := rcChallengeBatchesRaw(ctx, prov, model, draft, sources, extra, sandbox, callLog)
 	if err != nil || res == nil {
 		return res, err
 	}
-	if rcReconcileSiblings(ctx, prov, model, prose, res, sources, extra, sandbox) > 0 {
+	if rcReconcileSiblings(ctx, prov, model, prose, res, sources, extra, sandbox, callLog) > 0 {
 		rcFinalize(res)
 	}
 	return res, nil
@@ -47,16 +47,17 @@ func rcChallengeBatches(ctx context.Context, prov provider.Provider, model, draf
 
 // rcChallengeBatchesRaw checks the allegations, in batches when there are
 // many, without reconciling verdicts across batches.
-func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
+func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) (*rcChallengeResult, error) {
 	prose, issues, decisions, _, _, _ := rcParseReviewOutput(draft)
 	if len(issues) <= rcChallengeBatchSize {
-		res, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, issues), sandbox)
+		checkCalls := callLog.about(rcCallSubject{Issues: issues})
+		res, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, issues), sandbox, checkCalls)
 		if err == nil || len(issues) < 2 || ctx.Err() != nil {
 			return res, err
 		}
 		fmt.Fprintf(os.Stderr, "  challenge: the check failed (%v); re-checking its %d allegations one at a time\n", err, len(issues))
 		batches := rcSingles(issues)
-		results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox)
+		results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox, callLog)
 		return rcMergeBatches(batches, decisions, results, errs)
 	}
 	var batches [][]string
@@ -66,19 +67,19 @@ func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, d
 		batches = append(batches, issues[lo:hi])
 	}
 	fmt.Fprintf(os.Stderr, "  challenge: %d allegations in %d batches\n", len(issues), len(batches))
-	results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox)
-	batches, results, errs = rcRetryFailedBatches(ctx, prov, model, prose, decisions, batches, results, errs, sources, extra, sandbox)
+	results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox, callLog)
+	batches, results, errs = rcRetryFailedBatches(ctx, prov, model, prose, decisions, batches, results, errs, sources, extra, sandbox, callLog)
 	return rcMergeBatches(batches, decisions, results, errs)
 }
 
 // rcRunBatches checks each batch side by side. The batch at decisionsAt (-1
 // for none) also carries the draft's decisions.
-func rcRunBatches(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, decisionsAt int, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox) ([]*rcChallengeResult, []error) {
-	return rcRunBatchesN(ctx, prov, model, prose, decisions, decisionsAt, batches, sources, extra, sandbox, rcChallengeBatchParallel)
+func rcRunBatches(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, decisionsAt int, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) ([]*rcChallengeResult, []error) {
+	return rcRunBatchesN(ctx, prov, model, prose, decisions, decisionsAt, batches, sources, extra, sandbox, rcChallengeBatchParallel, callLog)
 }
 
 // rcRunBatchesN is rcRunBatches with at most parallel calls at once.
-func rcRunBatchesN(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, decisionsAt int, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox, parallel int) ([]*rcChallengeResult, []error) {
+func rcRunBatchesN(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, decisionsAt int, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox, parallel int, callLog *rcCallLog) ([]*rcChallengeResult, []error) {
 	results := make([]*rcChallengeResult, len(batches))
 	errs := make([]error, len(batches))
 	sem := make(chan struct{}, parallel)
@@ -93,7 +94,8 @@ func rcRunBatchesN(ctx context.Context, prov provider.Provider, model, prose str
 			if i == decisionsAt {
 				ds = decisions
 			}
-			results[i], errs[i] = rcChallengeDraft(ctx, prov, model, rcSubDraft(prose, batch, ds), rcBatchSources(sources, extra, batch), sandbox)
+			batchCalls := callLog.about(rcCallSubject{Issues: batch})
+			results[i], errs[i] = rcChallengeDraft(ctx, prov, model, rcSubDraft(prose, batch, ds), rcBatchSources(sources, extra, batch), sandbox, batchCalls)
 		}(i, batch)
 	}
 	wg.Wait()
@@ -109,7 +111,7 @@ func rcRunBatchesN(ctx context.Context, prov provider.Provider, model, prose str
 // One allegation per call is the shortest check there is, so the retry is
 // the likeliest to finish; the results are spliced back in place, so the
 // first entry still carries the decisions.
-func rcRetryFailedBatches(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, batches [][]string, results []*rcChallengeResult, errs []error, sources, extra []rcSource, sandbox *rcShellSandbox) ([][]string, []*rcChallengeResult, []error) {
+func rcRetryFailedBatches(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, batches [][]string, results []*rcChallengeResult, errs []error, sources, extra []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) ([][]string, []*rcChallengeResult, []error) {
 	if ctx.Err() != nil {
 		return batches, results, errs
 	}
@@ -136,7 +138,7 @@ func rcRetryFailedBatches(ctx context.Context, prov provider.Provider, model, pr
 			break
 		}
 	}
-	sr, se := rcRunBatchesN(ctx, prov, model, prose, decisions, decisionsAt, singles, sources, extra, sandbox, rcChallengeRetryParallel)
+	sr, se := rcRunBatchesN(ctx, prov, model, prose, decisions, decisionsAt, singles, sources, extra, sandbox, rcChallengeRetryParallel, callLog)
 	var nb [][]string
 	var nr []*rcChallengeResult
 	var ne []error
@@ -244,7 +246,7 @@ func rcMergeBatches(batches [][]string, decisions []string, results []*rcChallen
 			fmt.Fprintf(os.Stderr, "  challenge: batch %d of %d failed (%v) — its %d allegation(s) are listed as not verified\n", i+1, len(batches), errs[i], len(batch))
 			for _, is := range batch {
 				merged.Allegations = append(merged.Allegations, rcAllegationResult{Issue: is, Status: rcStatusUnresolved, Reason: fmt.Sprintf("the check for this allegation's batch did not complete (%v)", errs[i]), unchecked: true,
-					record: rcStageRecord{batch: i + 1, batches: len(batches)}})
+					record: rcStageRecord{CheckBatch: i + 1, CheckBatches: len(batches)}})
 			}
 			continue
 		}
@@ -252,7 +254,7 @@ func rcMergeBatches(batches [][]string, decisions []string, results []*rcChallen
 		// numbers allegations across all of them.
 		offset := len(merged.Allegations)
 		for _, a := range r.Allegations {
-			a.record.batch, a.record.batches = i+1, len(batches)
+			a.record.CheckBatch, a.record.CheckBatches = i+1, len(batches)
 			if m := rcDuplicateOfRe.FindStringSubmatch(a.Reason); m != nil {
 				if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(batch) {
 					a.DuplicateOf = offset + n

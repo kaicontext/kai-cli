@@ -219,7 +219,7 @@ func TestReviewRunReport_AgentStageFailoverAndSummary(t *testing.T) {
 		CompactionModel: "vendor/summarizer", Provider: f,
 		// A hook the caller set keeps firing.
 		Hooks: agent.Hooks{OnModelSwap: func(string, string, string) { sawSwap = true }},
-	})
+	}, nil)
 	if err != nil || res.FinishReason != message.FinishReasonEndTurn {
 		t.Fatalf("run: %v %+v", err, res)
 	}
@@ -271,10 +271,10 @@ func TestReviewRunReport_FailedAndUnfinishedStages(t *testing.T) {
 		return rcTextReply("ok"), nil
 	}}
 	sweepCtx := rcCostStage(context.Background(), rcStageSweep)
-	if _, err := rcSend(sweepCtx, f, provider.Request{Model: "m/sweep"}); err != nil {
+	if _, err := rcSend(sweepCtx, f, provider.Request{Model: "m/sweep"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rcSend(rcCostStage(context.Background(), rcStageRank), f, provider.Request{Model: "m/rank"}); err == nil {
+	if _, err := rcSend(rcCostStage(context.Background(), rcStageRank), f, provider.Request{Model: "m/rank"}, nil); err == nil {
 		t.Fatal("want the rank call to fail")
 	}
 	rcRun.begin(rcStageHumanize, "m/h", "") // still running
@@ -341,7 +341,7 @@ func TestReviewRunReport_FinderConclusionHasItsOwnStage(t *testing.T) {
 	transcript := []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: "diff"}}}}
 	// A stage set by the caller is replaced by the one the call names.
 	ctx := rcCostStage(context.Background(), rcStageMain)
-	if out, _ := rcConcludeWithModel(ctx, f, rcStageFinder2+rcConclusionSuffix, "m/f2", transcript); out == "" {
+	if out, _ := rcConcludeWithModel(ctx, f, rcStageFinder2+rcConclusionSuffix, "m/f2", transcript, nil); out == "" {
 		t.Fatal("no conclusion")
 	}
 	run := rcRunSnapshot()

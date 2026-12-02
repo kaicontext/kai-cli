@@ -90,7 +90,7 @@ func TestReconcileSiblings_RechecksWithTheRefutation(t *testing.T) {
 		return provider.Response{Parts: []message.ContentPart{message.ToolCall{ID: "c", Name: "submit_review", Input: rcTestAnswer(t, ans)}}}, nil
 	}}
 	res := &rcChallengeResult{Allegations: rcKaiVcsPair()}
-	n := rcReconcileSiblings(context.Background(), p, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil)
+	n := rcReconcileSiblings(context.Background(), p, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil, nil)
 	if n != 1 || calls != 1 {
 		t.Fatalf("re-checked %d allegations with %d calls, want 1 and 1", n, calls)
 	}
@@ -110,7 +110,7 @@ func TestReconcileSiblings_IncompleteRecheckWithholds(t *testing.T) {
 		return provider.Response{}, errors.New("provider down")
 	}}
 	res := &rcChallengeResult{Allegations: rcKaiVcsPair()}
-	rcReconcileSiblings(context.Background(), p, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil)
+	rcReconcileSiblings(context.Background(), p, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil, nil)
 	got := res.Allegations[0]
 	if got.Status != rcStatusUnresolved || got.Remedy != "" || got.WithheldRemedy != "use u16::try_from" {
 		t.Fatalf("contested allegation not withheld: %+v", got)
@@ -129,7 +129,7 @@ func TestReconcileSiblings_NoSiblingNoCall(t *testing.T) {
 	a := rcKaiVcsPair()
 	a[1].Reason = "Generic advice."
 	res := &rcChallengeResult{Allegations: a}
-	if n := rcReconcileSiblings(context.Background(), p, "test", "", res, nil, nil, nil); n != 0 {
+	if n := rcReconcileSiblings(context.Background(), p, "test", "", res, nil, nil, nil, nil); n != 0 {
 		t.Fatalf("re-checked %d", n)
 	}
 }

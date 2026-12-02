@@ -95,7 +95,7 @@ func TestChallengeRetriesTemporary402ThenSucceeds(t *testing.T) {
 		return provider.Response{Parts: []message.ContentPart{message.ToolCall{ID: "s", Name: "submit_review", Input: rcOneIssueChallengeAnswer(t)}}}, nil
 	}}
 	// One allegation: the batch of one that used to be lost for good.
-	res, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil)
+	res, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil, nil)
 	if err != nil || res == nil {
 		t.Fatalf("temporary 402 lost the check: %+v %v", res, err)
 	}
@@ -114,7 +114,7 @@ func TestChallengeDoesNotRetryOutOfCredit402(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 		return provider.Response{}, errors.New(rcRealOutOfCredit)
 	}}
-	_, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil)
+	_, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "Insufficient credits") {
 		t.Fatalf("out-of-credit 402 was swallowed: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestChallengeGivesUpAfterBoundedRetries(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 		return provider.Response{}, errors.New(rcTempPaymentErr)
 	}}
-	_, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil)
+	_, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil, nil)
 	if err == nil {
 		t.Fatal("endless temporary 402 reported success")
 	}
@@ -148,7 +148,7 @@ func TestChallengeStopsRetryingWhenContextEnds(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 		return provider.Response{}, errors.New(rcTempPaymentErr)
 	}}
-	if _, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil); err == nil {
+	if _, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcFalseCDIssue), rcCDSources[:1], nil, nil); err == nil {
 		t.Fatal("expected the error back")
 	}
 	if atomic.LoadInt32(&calls) != 1 {
@@ -176,7 +176,7 @@ func TestRetryOfFailedBatchRunsAtLowerConcurrency(t *testing.T) {
 	issues := []string{"- a", "- b", "- c", "- d", "- e", "- f"}
 	batches := [][]string{issues}
 	errs := []error{errors.New(rcTempPaymentErr)}
-	rcRetryFailedBatches(context.Background(), p, "test", "prose", nil, batches, make([]*rcChallengeResult, 1), errs, rcCDSources, nil, nil)
+	rcRetryFailedBatches(context.Background(), p, "test", "prose", nil, batches, make([]*rcChallengeResult, 1), errs, rcCDSources, nil, nil, nil)
 	if got := atomic.LoadInt32(&peak); got > int32(rcChallengeRetryParallel) || got < 1 {
 		t.Fatalf("peak concurrency %d, want 1..%d", got, rcChallengeRetryParallel)
 	}
