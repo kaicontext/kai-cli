@@ -55,7 +55,7 @@ Rules:
 // rcStartDescription asks for the description in the background and returns
 // the call that collects it: the description, or "" when it failed or did not
 // arrive within wait of being collected.
-func rcStartDescription(ctx context.Context, prov provider.Provider, model, authorContext, diff string) func(wait time.Duration) string {
+func rcStartDescription(ctx context.Context, prov provider.Provider, model, authorContext, diff string, callLog *rcCallLog) func(wait time.Duration) string {
 	done := make(chan string, 1)
 	go func() {
 		defer func() {
@@ -66,7 +66,7 @@ func rcStartDescription(ctx context.Context, prov provider.Provider, model, auth
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 		started := time.Now()
-		d, err := rcWriteDescription(cctx, prov, model, authorContext, diff)
+		d, err := rcWriteDescription(cctx, prov, model, authorContext, diff, callLog)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  description: not written (%s)\n", rcClip(err.Error(), 200))
 			done <- ""
@@ -87,7 +87,7 @@ func rcStartDescription(ctx context.Context, prov provider.Provider, model, auth
 }
 
 // rcWriteDescription is the one model call.
-func rcWriteDescription(ctx context.Context, prov provider.Provider, model, authorContext, diff string) (string, error) {
+func rcWriteDescription(ctx context.Context, prov provider.Provider, model, authorContext, diff string, callLog *rcCallLog) (string, error) {
 	var in strings.Builder
 	in.WriteString("COMMITS AND THE AUTHOR'S DESCRIPTION:\n")
 	in.WriteString(strings.TrimSpace(authorContext))
@@ -102,7 +102,7 @@ func rcWriteDescription(ctx context.Context, prov provider.Provider, model, auth
 		MaxTokens: rcDescriptionMaxTokens,
 		Messages:  []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: in.String()}}}},
 		NoCache:   rcOneShotNoCache,
-	})
+	}, callLog)
 	if err != nil {
 		return "", err
 	}

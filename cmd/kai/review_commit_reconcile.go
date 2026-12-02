@@ -125,7 +125,7 @@ func rcSiblingContext(allegations []rcAllegationResult, siblings []int) string {
 
 // rcReconcileSiblings re-checks supported allegations that a nearby
 // upstream-guard refutation contradicts, and returns how many it re-checked.
-func rcReconcileSiblings(ctx context.Context, prov provider.Provider, model, prose string, res *rcChallengeResult, sources, extra []rcSource, sandbox *rcShellSandbox) int {
+func rcReconcileSiblings(ctx context.Context, prov provider.Provider, model, prose string, res *rcChallengeResult, sources, extra []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) int {
 	pairs := rcGuardSiblings(res.Allegations)
 	if len(pairs) == 0 {
 		return 0
@@ -141,9 +141,10 @@ func rcReconcileSiblings(ctx context.Context, prov provider.Provider, model, pro
 		fmt.Fprintf(os.Stderr, "  challenge: re-checking a supported allegation against %d nearby refutation(s) of the same code: %s\n", len(sib), rcClip(a.Issue, 120))
 		// The second check's verdict replaces the first; the stage record
 		// keeps the first (review_commit_trace.go).
-		firstCheck := a.record.checkVerdict()
+		firstCheck := a.record.checkVerdict(a.Evidence)
 		draft := rcSubDraft(strings.TrimSpace(prose)+"\n\n"+rcSiblingContext(res.Allegations, sib), []string{a.Issue}, nil)
-		again, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, []string{a.Issue}), sandbox)
+		recheckCalls := callLog.about(rcCallSubject{Issues: []string{a.Issue}})
+		again, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, []string{a.Issue}), sandbox, recheckCalls)
 		if err != nil || again == nil || len(again.Allegations) == 0 {
 			why := "the re-check did not complete"
 			if err != nil {

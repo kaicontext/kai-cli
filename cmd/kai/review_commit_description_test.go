@@ -22,7 +22,7 @@ func TestDescriptionIsAskedForFromTheChangeAlone(t *testing.T) {
 		got = req
 		return rcTextResponse("```markdown\nAdds retries to the upload.\n\n#### Changes\n- `upload.go`: retry 3 times\n```"), nil
 	}}
-	d := rcStartDescription(context.Background(), p, "m", "Retry uploads\n\nThe CDN drops 1% of PUTs.", "diff --git a/upload.go")(time.Second)
+	d := rcStartDescription(context.Background(), p, "m", "Retry uploads\n\nThe CDN drops 1% of PUTs.", "diff --git a/upload.go", nil)(time.Second)
 	if d != "Adds retries to the upload.\n\n#### Changes\n- `upload.go`: retry 3 times" {
 		t.Errorf("description = %q", d)
 	}
@@ -44,7 +44,7 @@ func TestDescriptionFailureOrLatenessIsLeftOut(t *testing.T) {
 	failing := rcChallengeProvider{send: func(context.Context, provider.Request) (provider.Response, error) {
 		return provider.Response{}, errors.New("upstream 500")
 	}}
-	if d := rcStartDescription(context.Background(), failing, "m", "x", "y")(time.Second); d != "" {
+	if d := rcStartDescription(context.Background(), failing, "m", "x", "y", nil)(time.Second); d != "" {
 		t.Errorf("failed call gave %q", d)
 	}
 	release := make(chan struct{})
@@ -57,7 +57,7 @@ func TestDescriptionFailureOrLatenessIsLeftOut(t *testing.T) {
 		return rcTextResponse("late"), nil
 	}}
 	start := time.Now()
-	if d := rcStartDescription(context.Background(), slow, "m", "x", "y")(50 * time.Millisecond); d != "" {
+	if d := rcStartDescription(context.Background(), slow, "m", "x", "y", nil)(50 * time.Millisecond); d != "" {
 		t.Errorf("late description = %q", d)
 	}
 	if time.Since(start) > 2*time.Second {
@@ -97,7 +97,7 @@ func TestDescriptionCutOffByTheTokenLimitIsLeftOut(t *testing.T) {
 		r.FinishReason = message.FinishReasonMaxTokens
 		return r, nil
 	}}
-	if d := rcStartDescription(context.Background(), p, "m", "x", "y")(time.Second); d != "" {
+	if d := rcStartDescription(context.Background(), p, "m", "x", "y", nil)(time.Second); d != "" {
 		t.Errorf("a truncated description was kept: %q", d)
 	}
 }
