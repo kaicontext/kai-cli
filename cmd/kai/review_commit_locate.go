@@ -582,6 +582,12 @@ func rcPatchView(patch string) *rcLocView {
 			if m[3] != "" {
 				newLeft, _ = strconv.Atoi(m[3])
 			}
+			// An empty new side ("+8,0") names the line BEFORE the hunk, not
+			// its first line. Start one past it, so its removed lines flush
+			// at newLine-1 onto that line, as rcChangedRanges records it.
+			if newLeft == 0 {
+				newLine++
+			}
 			continue
 		}
 		if oldLeft <= 0 && newLeft <= 0 {
