@@ -19,19 +19,32 @@ import (
 // the challenge record.
 var (
 	rcTraceAllegationKeys = []string{"checkVerdict", "checkReason", "confidence", "checkImpact", "firstCheck",
-		"scored", "rankPosition", "gate", "groupedInto", "mergedRepeats", "candidates"}
-	rcTraceChallengeKeys = []string{"merges", "trace", "traceAccounting"}
+		"scored", "rankPosition", "gate", "groupedInto", "mergedRepeats", "candidates", "checkBatch", "checkBatches", "checkCalls"}
+	rcTraceChallengeKeys = []string{"merges", "trace", "traceAccounting", "intent", "diffCuts", "coverageGate", "grouping"}
+	// rcTraceBundleKeys are the keys it adds to the bundle itself.
+	rcTraceBundleKeys = []string{"calls"}
 )
 
 // rcTracedReview runs the fake grounded review, with or without the trace,
 // and returns its model calls in a stable order and its bundle.
 func rcTracedReview(t *testing.T, trace bool) ([]rcFakeCall, map[string]any) {
 	t.Helper()
+	env := map[string]string{}
+	if trace {
+		env["KAI_REVIEW_TRACE"] = "1"
+	}
+	return rcFakeReviewWith(t, env)
+}
+
+// rcFakeReviewWith runs the fake grounded review with env set, and returns
+// its model calls in a stable order and its bundle.
+func rcFakeReviewWith(t *testing.T, env map[string]string) ([]rcFakeCall, map[string]any) {
+	t.Helper()
 	server := newRcFakeModelServer(t, rcFakeScenario{Main: "review"})
 	server.root = rcFakeRepo(t)
 	rcFakeReviewEnv(t, server, "z-ai/glm-5.2", nil)
-	if trace {
-		t.Setenv("KAI_REVIEW_TRACE", "1")
+	for key, value := range env {
+		t.Setenv(key, value)
 	}
 	out, err := rcFakeRunReview(t)
 	if err != nil {
@@ -48,11 +61,23 @@ func rcTracedReview(t *testing.T, trace bool) ([]rcFakeCall, map[string]any) {
 // whether there were any.
 func rcWithoutTrace(bundle map[string]any) bool {
 	found := false
+	for _, key := range rcTraceBundleKeys {
+		if _, ok := bundle[key]; ok {
+			found = true
+			delete(bundle, key)
+		}
+	}
 	challenge, _ := bundle["challenge"].(map[string]any)
 	for _, key := range rcTraceChallengeKeys {
 		if _, ok := challenge[key]; ok {
 			found = true
 			delete(challenge, key)
+		}
+	}
+	if selection, ok := challenge["selection"].(map[string]any); ok {
+		if _, ok := selection["answer"]; ok {
+			found = true
+			delete(selection, "answer")
 		}
 	}
 	allegations, _ := challenge["allegations"].([]any)
@@ -356,7 +381,7 @@ func TestTraceRecordsASweepsOwnRepeat(t *testing.T) {
 	same := rcChallengeProvider{send: func(context.Context, provider.Request) (provider.Response, error) {
 		return rcTextReply("ISSUES:\n- a.go:1 — b is wrong\n"), nil
 	}}
-	res := rcRunSweep(context.Background(), same, "m", "", []string{"a.go", "b.go"}, patches)
+	res := rcRunSweep(context.Background(), same, "m", "", []string{"a.go", "b.go"}, patches, nil)
 	rcCreditSweep(&res, rcFinderSweep)
 	if res.Chunks != 2 || len(res.Issues) != 1 || len(res.Merged) != 1 {
 		t.Fatalf("chunks %d, issues %q, merged %+v; want 2 chunks, the bullet once and one repeat", res.Chunks, res.Issues, res.Merged)
@@ -377,7 +402,7 @@ func TestTraceRecordsTheRepeatFold(t *testing.T) {
 	}}
 	verbatim := "the retry loop never resets its backoff counter between separate requests"
 	draft := rcTestReview(append(append([]string(nil), rc11059Issues...), "a.go:3 — "+verbatim, "a.go:30 — "+verbatim)...)
-	_, _ = rcChallengeReviewWith(context.Background(), failing, "test", draft, nil, nil, nil, trace) // the check fails; the fold before it is what is tested
+	_, _ = rcChallengeReviewWith(context.Background(), failing, "test", draft, nil, nil, nil, trace, nil) // the check fails; the fold before it is what is tested
 	if len(trace.merges) != 3 {
 		t.Fatalf("folds = %+v, want the two Zoho repeats and the repeated sentence", trace.merges)
 	}
@@ -469,11 +494,15 @@ func TestTracedBundleStillReadsInReplayAndRecheck(t *testing.T) {
 // finish, the check fields are empty and the first is still kept.
 func TestTraceKeepsTheFirstCheckAcrossAReconcile(t *testing.T) {
 	firstConfidence, secondConfidence := 7, 2
-	first := &rcCheckVerdict{Verdict: rcStatusSupported, Reason: "the cast truncates", Confidence: &firstConfidence, Impact: "high"}
+	firstEvidence := []rcCitationRef{{Source: 2, LineStart: 10, LineEnd: 12, Coord: rcCoordRows}}
+	first := &rcCheckVerdict{Verdict: rcStatusSupported, Reason: "the cast truncates", Confidence: &firstConfidence, Impact: "high",
+		Finding: "the length is cast to u16", Evidence: firstEvidence}
 	pair := func() *rcChallengeResult {
 		allegations := rcKaiVcsPair()
 		confidence := firstConfidence
-		allegations[0].record = rcStageRecord{CheckVerdict: first.Verdict, CheckReason: first.Reason, Confidence: &confidence, CheckImpact: first.Impact}
+		allegations[0].Evidence = append([]rcCitationRef(nil), firstEvidence...)
+		allegations[0].record = rcStageRecord{CheckVerdict: first.Verdict, CheckReason: first.Reason, Confidence: &confidence, CheckImpact: first.Impact,
+			finding: first.Finding}
 		return &rcChallengeResult{Allegations: allegations}
 	}
 	refutes := rcChallengeProvider{send: func(context.Context, provider.Request) (provider.Response, error) {
@@ -483,7 +512,7 @@ func TestTraceKeepsTheFirstCheckAcrossAReconcile(t *testing.T) {
 		return provider.Response{Parts: []message.ContentPart{message.ToolCall{ID: "c", Name: "submit_review", Input: rcTestAnswer(t, ans)}}}, nil
 	}}
 	res := pair()
-	rcReconcileSiblings(context.Background(), refutes, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil)
+	rcReconcileSiblings(context.Background(), refutes, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil, nil)
 	got := res.Allegations[0].record
 	if got.CheckVerdict != rcStatusRefuted || got.CheckReason != "validate rejects it first" || !reflect.DeepEqual(got.FirstCheck, first) {
 		t.Errorf("after a finished re-check the record is %+v, want the second check's verdict and the first kept", got)
@@ -491,14 +520,14 @@ func TestTraceKeepsTheFirstCheckAcrossAReconcile(t *testing.T) {
 	if got.Confidence == nil || *got.Confidence != secondConfidence || got.CheckImpact != "medium" {
 		t.Errorf("after a finished re-check the score is %v, %q; want the second check's, %d and medium", got.Confidence, got.CheckImpact, secondConfidence)
 	}
-	if raw, err := json.Marshal(got.FirstCheck); err != nil || string(raw) != `{"verdict":"supported","reason":"the cast truncates","confidence":7,"impact":"high"}` {
-		t.Errorf("firstCheck is written as %s (%v), want its verdict, reason, confidence and impact", raw, err)
+	if raw, err := json.Marshal(got.FirstCheck); err != nil || string(raw) != `{"verdict":"supported","reason":"the cast truncates","confidence":7,"impact":"high","finding":"the length is cast to u16","evidence":[{"source":2,"lineStart":10,"lineEnd":12,"coord":"rows"}]}` {
+		t.Errorf("firstCheck is written as %s (%v), want its verdict, reason, confidence, impact, finding and evidence", raw, err)
 	}
 	fails := rcChallengeProvider{send: func(context.Context, provider.Request) (provider.Response, error) {
 		return provider.Response{}, errors.New("provider down")
 	}}
 	res = pair()
-	rcReconcileSiblings(context.Background(), fails, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil)
+	rcReconcileSiblings(context.Background(), fails, "test", "Review prose.", res, []rcSource{rcRowSource(rcBundleSrc)}, nil, nil, nil)
 	if got := res.Allegations[0].record; got.CheckVerdict != "" || !reflect.DeepEqual(got.FirstCheck, first) {
 		t.Errorf("after a failed re-check the record is %+v, want no check verdict and the first kept", got)
 	}

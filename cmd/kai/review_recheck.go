@@ -139,7 +139,7 @@ func rcRecheckOnce(ctx context.Context, prov provider.Provider, model string, in
 	if repo && in.Hash != "" {
 		ctx = rcWithRepo(ctx, &rcRepo{hash: in.Hash, changed: in.Changed})
 	}
-	res, err := rcChallengeReviewWith(ctx, prov, model, in.Draft, in.Sources, in.Extra, nil, nil)
+	res, err := rcChallengeReviewWith(ctx, prov, model, in.Draft, in.Sources, in.Extra, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -96,17 +96,18 @@ func rcResponseEmpty(resp provider.Response) bool {
 // other model can fix it. It returns the model that answered, "" when every
 // model answered nothing. Each call after the first is counted in the
 // stage's retries, as the engine's own re-sends are for an agent stage.
-func rcSendOnSet(ctx context.Context, prov provider.Provider, req provider.Request, stage string) (provider.Response, string, error) {
+// Each model asked is one call in callLog (nil records nothing).
+func rcSendOnSet(ctx context.Context, prov provider.Provider, req provider.Request, stage string, callLog *rcCallLog) (provider.Response, string, error) {
 	backups, sent := rcSetBackups()
 	if !sent || ctx.Value(rcNoSendBackupsKey{}) != nil {
-		resp, err := prov.Send(ctx, req)
+		resp, err := callLog.send(ctx, prov, stage, rcAttemptFirst, "", req)
 		return resp, req.Model, err
 	}
-	resp, err := prov.Send(ctx, req)
+	resp, err := callLog.send(ctx, prov, stage, rcAttemptFirst, "", req)
 	if err == nil && rcResponseEmpty(resp) && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "  %s: %s answered nothing — asking it once more\n", stage, req.Model)
 		rcRun.retried(stage)
-		resp, err = prov.Send(ctx, req)
+		resp, err = callLog.send(ctx, prov, stage, rcAttemptReAsk, "", req)
 	}
 	empty := err == nil && rcResponseEmpty(resp)
 	if !empty && !rcFailoverWorthy(ctx, err) {
@@ -128,7 +129,7 @@ func rcSendOnSet(ctx context.Context, prov provider.Provider, req provider.Reque
 		rcRun.retried(stage)
 		next := req
 		next.Model = b
-		r2, e2 := prov.Send(ctx, next)
+		r2, e2 := callLog.send(ctx, prov, stage, rcAttemptBackup, req.Model, next)
 		if e2 == nil && !rcResponseEmpty(r2) {
 			return r2, b, nil
 		}

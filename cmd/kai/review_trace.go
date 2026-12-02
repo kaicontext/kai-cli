@@ -4,10 +4,11 @@ package main
 // review.
 //
 // A review run with KAI_REVIEW_TRACE=1 keeps in its bundle every finder
-// bullet's history (challenge.trace, review_commit_history.go) and each
-// allegation's stage record (review_commit_trace.go). This prints them as
-// text: the code a bullet cites, the finder's words, and each stage's
-// decision and reason. It reads only the local bundle, such as one downloaded
+// bullet's history (challenge.trace, review_commit_history.go), each
+// allegation's stage record (review_commit_trace.go) and every model call
+// (calls, review_commit_calls.go). This prints them as text: the code a
+// bullet cites, the finder's words, each stage's decision and reason, and
+// the calls with their numbers. It reads only the local bundle, such as one downloaded
 // from the benchmark's bucket: no server, no model. Hidden: it is a
 // measurement tool, not a product feature.
 
@@ -27,6 +28,7 @@ var (
 	traceID        int
 	traceCandidate string
 	traceStage     string
+	traceCalls     bool
 )
 
 var reviewTraceCmd = &cobra.Command{
@@ -42,19 +44,22 @@ func init() {
 	reviewTraceCmd.Flags().IntVar(&traceID, "id", 0, "show one allegation's history, with the candidates merged into it")
 	reviewTraceCmd.Flags().StringVar(&traceCandidate, "candidate", "", "show one candidate's history, such as main-3 or sweep-c4-2")
 	reviewTraceCmd.Flags().StringVar(&traceStage, "stage", "", "list the candidates whose history ends at this stage, one line each (published, parser, merged, no_draft, speculative, fact_check, withheld, rank, gate, grouped)")
+	reviewTraceCmd.Flags().BoolVar(&traceCalls, "calls", false, "list every model call, one line each, with its numbers, candidates and lookups")
 	rootCmd.AddCommand(reviewTraceCmd)
 }
 
 // rcTraceQuery is what to show: one allegation, one candidate, the
-// candidates that end at one stage, or (all empty) a summary.
+// candidates that end at one stage, the model calls, or (all empty) a
+// summary.
 type rcTraceQuery struct {
 	ID        int
 	Candidate string
 	Stage     string
+	Calls     bool
 }
 
 func runReviewTrace(cmd *cobra.Command, _ []string) error {
-	query := rcTraceQuery{ID: traceID, Candidate: traceCandidate, Stage: traceStage}
+	query := rcTraceQuery{ID: traceID, Candidate: traceCandidate, Stage: traceStage, Calls: traceCalls}
 	return rcShowTrace(cmd.OutOrStdout(), traceRecord, query)
 }
 
@@ -66,6 +71,7 @@ func rcShowTrace(w io.Writer, path string, query rcTraceQuery) error {
 	}
 	var rec struct {
 		Challenge *rcChallengeResult `json:"challenge"`
+		Calls     []rcModelCall      `json:"calls"`
 	}
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return fmt.Errorf("reading %s: %w", path, err)
@@ -73,19 +79,24 @@ func rcShowTrace(w io.Writer, path string, query rcTraceQuery) error {
 	if rec.Challenge == nil || len(rec.Challenge.Trace) == 0 {
 		return fmt.Errorf("%s has no challenge.trace: review it with KAI_REVIEW_TRACE=1", path)
 	}
-	return rcPrintTrace(w, rec.Challenge, query)
+	return rcPrintTrace(w, rec.Challenge, rec.Calls, query)
 }
 
-// rcPrintTrace prints what query asks for from a traced challenge record.
-func rcPrintTrace(w io.Writer, res *rcChallengeResult, query rcTraceQuery) error {
+// rcPrintTrace prints what query asks for from a traced challenge record and
+// the review's model calls.
+func rcPrintTrace(w io.Writer, res *rcChallengeResult, calls []rcModelCall, query rcTraceQuery) error {
 	asked := 0
-	for _, set := range []bool{query.ID != 0, query.Candidate != "", query.Stage != ""} {
+	for _, set := range []bool{query.ID != 0, query.Candidate != "", query.Stage != "", query.Calls} {
 		if set {
 			asked++
 		}
 	}
 	if asked > 1 {
-		return fmt.Errorf("give one of --id, --candidate and --stage")
+		return fmt.Errorf("give one of --id, --candidate, --stage and --calls")
+	}
+	callByID := map[int]rcModelCall{}
+	for _, call := range calls {
+		callByID[call.ID] = call
 	}
 	byID := map[string]rcCandidateTrace{}
 	for _, candidate := range res.Trace {
@@ -95,11 +106,23 @@ func rcPrintTrace(w io.Writer, res *rcChallengeResult, query rcTraceQuery) error
 	case query.ID != 0:
 		for _, allegation := range res.Allegations {
 			if allegation.ID == query.ID {
-				rcPrintAllegation(w, allegation, byID)
+				rcPrintAllegation(w, allegation, byID, callByID)
 				return nil
 			}
 		}
 		return fmt.Errorf("no allegation %d", query.ID)
+	case query.Calls:
+		if len(calls) == 0 {
+			fmt.Fprintln(w, "the bundle has no calls: review it with KAI_REVIEW_TRACE=1")
+			return nil
+		}
+		for _, call := range calls {
+			fmt.Fprintln(w, rcCallLine(call))
+			for _, lookup := range call.Lookups {
+				fmt.Fprintf(w, "       lookup: %s %s\n", lookup.Tool, rcOneLine(lookup.Input, 140))
+			}
+		}
+		return nil
 	case query.Candidate != "":
 		candidate, ok := byID[query.Candidate]
 		if !ok {
@@ -120,13 +143,13 @@ func rcPrintTrace(w io.Writer, res *rcChallengeResult, query rcTraceQuery) error
 		}
 		return nil
 	}
-	rcPrintTraceSummary(w, res)
+	rcPrintTraceSummary(w, res, calls)
 	return nil
 }
 
 // rcPrintTraceSummary prints the accounting, where the candidates end, and
 // each allegation with its candidates.
-func rcPrintTraceSummary(w io.Writer, res *rcChallengeResult) {
+func rcPrintTraceSummary(w io.Writer, res *rcChallengeResult, calls []rcModelCall) {
 	if acc := res.TraceAccounting; acc != nil {
 		verdict := "adds up"
 		if !acc.OK {
@@ -149,15 +172,23 @@ func rcPrintTraceSummary(w io.Writer, res *rcChallengeResult) {
 	for _, stage := range stages {
 		fmt.Fprintf(w, "  %-12s %d\n", stage, ends[stage])
 	}
+	if len(calls) > 0 {
+		tokensIn, tokensOut, reasoning, cost := 0, 0, 0, 0.0
+		for _, call := range calls {
+			tokensIn, tokensOut, reasoning, cost = tokensIn+call.TokensIn, tokensOut+call.TokensOut, reasoning+call.ReasoningTokens, cost+call.CostUSD
+		}
+		fmt.Fprintf(w, "\n%d model calls: %d tokens in, %d out (%d reasoning), $%.4f\n", len(calls), tokensIn, tokensOut, reasoning, cost)
+	}
 	fmt.Fprintln(w, "\nallegations:")
 	for _, allegation := range res.Allegations {
 		fmt.Fprintf(w, "  %3d  %-10s %s\n       candidates: %s\n", allegation.ID, allegation.Status, rcOneLine(allegation.Issue, 110), strings.Join(allegation.Candidates, ", "))
 	}
 }
 
-// rcPrintAllegation prints an allegation, then the history of each of its
-// candidates, the one it was checked as first.
-func rcPrintAllegation(w io.Writer, allegation rcAllegationResult, candidates map[string]rcCandidateTrace) {
+// rcPrintAllegation prints an allegation, the calls that checked it with
+// their lookups, then the history of each of its candidates, the one it was
+// checked as first.
+func rcPrintAllegation(w io.Writer, allegation rcAllegationResult, candidates map[string]rcCandidateTrace, calls map[int]rcModelCall) {
 	fmt.Fprintf(w, "allegation %d · %s\n", allegation.ID, allegation.Status)
 	fmt.Fprintf(w, "  issue:  %s\n", allegation.Issue)
 	if allegation.Reason != "" {
@@ -166,6 +197,19 @@ func rcPrintAllegation(w io.Writer, allegation rcAllegationResult, candidates ma
 	if allegation.CheckVerdict != "" {
 		fmt.Fprintf(w, "  check:  %s — %s\n", allegation.CheckVerdict, allegation.CheckReason)
 	}
+	if allegation.CheckBatches > 0 {
+		fmt.Fprintf(w, "  batch:  %d of %d\n", allegation.CheckBatch, allegation.CheckBatches)
+	}
+	for _, id := range allegation.CheckCalls {
+		call, ok := calls[id]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(w, "  checked by %s\n", rcCallLine(call))
+		for _, lookup := range call.Lookups {
+			fmt.Fprintf(w, "    lookup: %s %s\n", lookup.Tool, rcOneLine(lookup.Input, 140))
+		}
+	}
 	fmt.Fprintf(w, "  candidates: %s\n", strings.Join(allegation.Candidates, ", "))
 	for _, id := range allegation.Candidates {
 		if candidate, ok := candidates[id]; ok {
@@ -173,6 +217,40 @@ func rcPrintAllegation(w io.Writer, allegation rcAllegationResult, candidates ma
 			rcPrintHistory(w, candidate)
 		}
 	}
+}
+
+// rcCallLine is one model call on one line: its id, stage, model and
+// effort, why it was sent, its time, tokens and cost, how it ended, and the
+// candidates it was about.
+func rcCallLine(call rcModelCall) string {
+	line := fmt.Sprintf("#%-3d %-14s %-30s effort %-6s", call.ID, call.Stage, call.Model, call.Effort)
+	if call.Attempt != "" && call.Attempt != rcAttemptFirst {
+		line += " " + call.Attempt
+		if call.FallbackFrom != "" {
+			line += " for " + call.FallbackFrom
+		}
+	}
+	line += fmt.Sprintf(" · %.1fs · %d in, %d out, %d reasoning", float64(call.Ms)/1000, call.TokensIn, call.TokensOut, call.ReasoningTokens)
+	if call.ThinkingChars > 0 {
+		line += fmt.Sprintf(" (%d chars of thinking)", call.ThinkingChars)
+	}
+	if call.CostUSD > 0 {
+		line += fmt.Sprintf(" · $%.4f", call.CostUSD)
+	}
+	if call.Kind == rcCallAgent {
+		line += fmt.Sprintf(" · %d turns, %d retries", len(call.Turns), call.Retries)
+	}
+	line += " · " + call.FinishReason
+	if call.CutOff {
+		line += " (cut off)"
+	}
+	if call.Error != "" {
+		line += " · error: " + rcOneLine(call.Error, 80)
+	}
+	if len(call.Candidates) > 0 {
+		line += " · " + strings.Join(call.Candidates, ", ")
+	}
+	return line
 }
 
 // rcTraceLine is one candidate on one line: its id, finder, allegation, the

@@ -117,7 +117,7 @@ type rcFinderResult struct {
 // (so it cannot contend with the first agent's) and gets no coverage gate; if
 // it ends without a coda, one is written from its transcript. A nil channel
 // means the stage is off or would duplicate the main finder.
-func rcStartSecondFinder(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider) *rcSecondFinder {
+func rcStartSecondFinder(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider, callLog *rcCallLog) *rcSecondFinder {
 	model := rcEnsembleModel(rcStageFinder2)
 	if model == "" || model == opts.Model {
 		// On the main finder's own model it would only repeat it.
@@ -146,13 +146,14 @@ func rcStartSecondFinder(runCtx, concludeCtx context.Context, opts agent.Options
 	go func() {
 		started := time.Now()
 		out := rcFinderResult{Model: model}
-		res, err := rcRunAgent(runCtx, rcStageFinder2, second)
+		finderCalls := callLog.about(rcCallSubject{Finder: rcFinderSecond})
+		res, err := rcRunAgent(runCtx, rcStageFinder2, second, finderCalls)
 		if err != nil {
 			out.Err = err
 		} else if res != nil {
 			raw := rcRestoreCodaMarker(strings.TrimSpace(res.FinalText))
 			if rcNeedsConclusion(raw) {
-				if c, _ := rcConcludeWithModel(concludeCtx, prov, rcStageFinder2+rcConclusionSuffix, model, res.Transcript); c != "" {
+				if c, _ := rcConcludeWithModel(concludeCtx, prov, rcStageFinder2+rcConclusionSuffix, model, res.Transcript, finderCalls); c != "" {
 					raw = rcRestoreCodaMarker(c)
 				}
 			}
@@ -279,7 +280,7 @@ var rcRankJSON = regexp.MustCompile(`(?s)\{.*\}`)
 // in the record but not published. A review with a confirmed defect always
 // publishes at least one. Any failure keeps everything the fact-check
 // supported, as before this step existed. Reports whether the selection ran.
-func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff string, changedFiles int, res *rcChallengeResult) bool {
+func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff string, changedFiles int, res *rcChallengeResult, callLog *rcCallLog) bool {
 	model := rcEnsembleModel(rcStageRank)
 	if model == "" || res == nil {
 		return false
@@ -324,13 +325,15 @@ func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff s
 	cctx, cancel := context.WithTimeout(ctx, rcRankTimeout)
 	defer cancel()
 	started := time.Now()
+	supportedIDs := rcAllegationIDs(res, supported)
+	rankCalls := callLog.about(rcCallSubject{Allegations: supportedIDs})
 	resp, err := rcSend(rcCostStage(cctx, rcStageRank), prov, provider.Request{
 		Model:           model,
 		System:          rcRankSystem,
 		MaxTokens:       rcTokensFor(2000, effort),
 		ReasoningEffort: effort,
 		Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: b.String()}}}},
-	})
+	}, rankCalls)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "  selection (%s) failed: %v — publishing every confirmed defect\n", model, err)
 		rcNotePartial(rcPartialRankFailed)
@@ -353,7 +356,8 @@ func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff s
 	// bundle keeps only the outcome, which cannot tell them apart.
 	fmt.Fprintf(os.Stderr, "  selection answer: cap=%d publish=%v minor=%v skip=%v\n", limit, ans.Publish, ans.Minor, rcSortedKeys(ans.Skip))
 	rcMarkRank(res, ans, limit)
-	res.Selection = &rcSelectionRecord{Model: model, Cap: limit, MinorCap: rcRankMinorCap, Confirmed: len(supported)}
+	cut := rcDiffCutOf(rcDiffCutRank, diff, d)
+	res.Selection = &rcSelectionRecord{Model: model, Cap: limit, MinorCap: rcRankMinorCap, Confirmed: len(supported), answer: text.String(), diffCut: &cut}
 	kept, dropped := rcApplyRank(res, ans, limit)
 	fmt.Fprintf(os.Stderr, "  selection (%s, %s): %d of %d confirmed defect(s) published, %d held back\n",
 		model, time.Since(started).Round(time.Second), kept, len(supported), dropped)
@@ -368,6 +372,12 @@ type rcSelectionRecord struct {
 	Cap       int    `json:"cap"`
 	MinorCap  int    `json:"minorCap"`
 	Confirmed int    `json:"confirmed"`
+	// Answer is the selection's answer as the model gave it, written only
+	// with KAI_REVIEW_TRACE=1 (review_commit_trace_inputs.go), from answer.
+	// diffCut is the diff it was given against the review's.
+	Answer  string `json:"answer,omitempty"`
+	answer  string
+	diffCut *rcDiffCut
 }
 
 // rcMarkRank sets each supported allegation's Rank from the selection's

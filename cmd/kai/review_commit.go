@@ -547,13 +547,21 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	}
 	rcRunStart(risk, runProfile, rcRunStageModels(stageModels, reviewCommitFormat == "json"))
 
+	// Every model call, for the benchmark (review_commit_calls.go): nil,
+	// recording nothing, unless KAI_REVIEW_TRACE=1 on a grounded review.
+	var callLog *rcCallLog
+	if rcReviewTraceOn() && !fast {
+		withText := rcReviewTraceCallsOn()
+		callLog = newRcCallLog(withText, time.Now)
+	}
+
 	// The pull request description a person would write, asked for beside the
 	// review (review_commit_description.go); only a bundle carries it.
 	var collectDescription func(time.Duration) string
 	// Not on a local review: it is a call the person paying did not ask for,
 	// and there is no pull request yet to describe.
 	if reviewCommitFormat == "json" && !reviewCommitLocal {
-		collectDescription = rcStartDescription(ctx, prov, rcStageModel(rcStageIntent, model), authorContext, diff)
+		collectDescription = rcStartDescription(ctx, prov, rcStageModel(rcStageIntent, model), authorContext, diff, callLog)
 	}
 
 	mode := "review-commit --deep"
@@ -591,7 +599,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		intentModel := rcStageModel(rcStageIntent, model)
 		fmt.Fprintf(os.Stderr, "  reconstructing intent (model %s)…\n", intentModel)
 		phase := time.Now()
-		intent, ierr := rcInferIntent(ctx, prov, intentModel, stated, intentBody, diff)
+		intent, ierr := rcInferIntent(ctx, prov, intentModel, stated, intentBody, diff, callLog)
 		if ierr != nil {
 			return fmt.Errorf("infer intent: %w", ierr)
 		}
@@ -619,15 +627,17 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 				chain = rcReCheckBaseChain(rcPriorFromEnv(), rcPathsOf(files), asGraphDB(set.Primary().DB), set.Primary().Path)
 			}
 		}
-		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain))
+		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain), callLog)
 		// The publication gate reads the reviewed commit to settle what the
 		// reviewer's own tool results do not show (review_commit_repo.go).
 		gateRepo := rcNewRepo(reviewCommitBase, ref, hash)
 		gateCtx := rcWithRepo(ctx, gateRepo)
 		if rcReviewTraceOn() {
 			trace = newRcTrace(rcTraceFileReader(hash, gateRepo))
+			reviewDiffCut := rcReviewDiffCut(rawDiff, diff)
+			trace.inputs(intent, reviewDiffCut)
 		}
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, trace)
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, trace, callLog)
 		if err != nil {
 			return err
 		}
@@ -725,6 +735,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		claims = append(claims, claim)
 	}
 	trace.finish(challenge)
+	trace.nameCalls(callLog, challenge)
 
 	f := finding.Finding{
 		ID:      rcFindingID(hash),
@@ -845,7 +856,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// it was allowed, what it spent and what it compared against
 			// (review_local.go).
 			Local *rcLocalReport `json:"local,omitempty"`
-		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), run, partial, partialReasons, rcLocalRun.report()}, "", "  ")
+			// Calls is every model call the review made, only with
+			// KAI_REVIEW_TRACE=1 (review_commit_calls.go). Taken after the
+			// description, the last call.
+			Calls []rcModelCall `json:"calls,omitempty"`
+		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), run, partial, partialReasons, rcLocalRun.report(), callLog.calls()}, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshaling finding: %w", err)
 		}
@@ -933,7 +948,7 @@ func rcReviewProvider() (provider.Provider, string, provider.Kind, error) {
 	return prov, reviewModel, provider.FromEnv(base, token, cfg.Planner.Model).Kind, nil
 }
 
-func rcInferIntent(ctx context.Context, prov provider.Provider, model, subject, body, diff string) (string, error) {
+func rcInferIntent(ctx context.Context, prov provider.Provider, model, subject, body, diff string, callLog *rcCallLog) (string, error) {
 	var in strings.Builder
 	in.WriteString("COMMIT MESSAGE:\n")
 	in.WriteString(strings.TrimSpace(subject))
@@ -951,7 +966,7 @@ func rcInferIntent(ctx context.Context, prov provider.Provider, model, subject, 
 		ReasoningEffort: rcStageEffort(rcStageIntent),
 		Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: in.String()}}}},
 		NoCache:         rcOneShotNoCache,
-	})
+	}, callLog)
 	if err != nil {
 		return "", err
 	}
@@ -1027,7 +1042,7 @@ func rcRepoHeader(repo string) string {
 // to it rather than to every changed file.
 // trace records what each stage decides about each finding, for the
 // benchmark (review_commit_trace.go); nil records nothing.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, trace *rcTrace) (string, *rcIncomplete, error) {
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, trace *rcTrace, callLog *rcCallLog) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1231,14 +1246,15 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 
 	// A second finder on another model family reviews beside the first
 	// (review_commit_ensemble.go); its issues join the draft before the check.
-	second := rcStartSecondFinder(ctx, publicationCtx, opts, prov)
+	second := rcStartSecondFinder(ctx, publicationCtx, opts, prov, callLog)
 	// Specialist finders review beside both, each with one focus
 	// (review_commit_specialists.go); off unless a stage names a model.
-	specialists := rcStartSpecialists(ctx, publicationCtx, opts, prov)
+	specialists := rcStartSpecialists(ctx, publicationCtx, opts, prov, callLog)
 
 	started := time.Now()
+	firstPassCalls := callLog.about(rcCallSubject{Finder: rcFinderMain, Pass: rcPassFirst})
 	runMain := func(ctx context.Context, o agent.Options) (*agent.Result, error) {
-		return rcRunAgent(ctx, rcStageMain, o)
+		return rcRunAgent(ctx, rcStageMain, o, firstPassCalls)
 	}
 	var res *agent.Result
 	var err error
@@ -1308,10 +1324,16 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	transcript := res.Transcript
 
 	unopened := rcUnopenedChanged(scope, inc.FilesRead)
+	// What the gate did, and the bullets it found, for the benchmark
+	// (review_commit_trace_inputs.go).
+	gateRecord := rcCoverageGateRecord{Unopened: unopened}
+	firstPass := rcIssuesOf(raw)
 	if len(unopened) > 0 && res.FinishReason != message.FinishReasonTimeBudget && res.SessionID != "" {
 		if left := rcGateHeadroom(started); left <= 0 {
 			fmt.Fprintf(os.Stderr, "\n  coverage gate: %d file(s) unopened, but not enough clock left to ask\n", len(unopened))
+			gateRecord.Skipped = "not enough clock left"
 		} else {
+			gateRecord.Ran = true
 			fmt.Fprintf(os.Stderr, "\n  coverage gate: %d of %d changed file(s) never opened — asking for them\n",
 				len(unopened), len(scope))
 			gate := opts
@@ -1336,11 +1358,13 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 				// not have to answer.
 				gctx, gcancel := context.WithTimeout(context.Background(), left)
 				defer gcancel()
-				return rcRunAgent(gctx, rcCostStageCoverageGate, gate)
+				gateCalls := callLog.about(rcCallSubject{Finder: rcFinderMain, Pass: rcPassCoverageGate})
+				return rcRunAgent(gctx, rcCostStageCoverageGate, gate, gateCalls)
 			}()
 			switch {
 			case err2 != nil:
 				fmt.Fprintf(os.Stderr, "  coverage gate failed (%v) — keeping the first review\n", err2)
+				gateRecord.Error = err2.Error()
 			default:
 				// A resumed session's Transcript is the WHOLE conversation, so
 				// these are assignments, not additions. Adding would have
@@ -1367,13 +1391,23 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 				// finding. When it is not usable the first review stands and
 				// the fallback below still gets the gate's transcript, so the
 				// files it opened are not lost either.
-				raw, inc.FinishReason, _ = rcMergeGate(raw, res2.FinalText, string(res2.FinishReason))
+				raw, inc.FinishReason, gateRecord.Adopted = rcMergeGate(raw, res2.FinalText, string(res2.FinishReason))
 				if still := rcUnopenedChanged(scope, inc.FilesRead); len(still) > 0 {
 					fmt.Fprintf(os.Stderr, "  coverage gate: %d file(s) still unopened\n", len(still))
 				}
 			}
 		}
 	}
+	switch {
+	case gateRecord.Ran || gateRecord.Skipped != "":
+	case len(unopened) == 0:
+		gateRecord.Skipped = "every changed file was opened"
+	case res.FinishReason == message.FinishReasonTimeBudget:
+		gateRecord.Skipped = "the first pass ran out of time"
+	default:
+		gateRecord.Skipped = "no session to resume"
+	}
+	trace.coverageGate(gateRecord, firstPass)
 	// A run that ran out of road — the soft time budget fired, or the loop
 	// ended without ever emitting the structured coda — has read the code
 	// but never wrote the review down. Don't ship that as an empty finding:
@@ -1391,7 +1425,8 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// was there for, without covering the one it should not.
 	if rcNeedsConclusion(raw) {
 		fmt.Fprintf(os.Stderr, "  review ended without a conclusion (finish=%s) — requesting one from the transcript…\n", inc.FinishReason)
-		concluded, category := rcConcludeFromTranscript(publicationCtx, prov, active, transcript)
+		conclusionCalls := callLog.about(rcCallSubject{Finder: rcFinderMain})
+		concluded, category := rcConcludeFromTranscript(publicationCtx, prov, active, transcript, conclusionCalls)
 		if concluded != "" {
 			raw = rcRestoreCodaMarker(concluded)
 			// A conclusion over a run that barely started is not a review of
@@ -1507,7 +1542,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		if rcSaveCheckInputOn() {
 			checkInput = rcNewCheckInput(publicationCtx, gateModel, raw, checkSources, extra, sandbox != nil, sw.Issues)
 		}
-		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, trace)
+		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, trace, callLog)
 		if err == nil {
 			res.CheckInput = checkInput
 			if n := rcWithholdUnsettledSweep(res, sw.Issues); n > 0 {
@@ -1522,7 +1557,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		// The check settled what is true; the selection step chooses what is
 		// worth publishing (review_commit_ensemble.go).
-		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res)
+		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res, callLog)
 		// Then only what is in the change and, when both sweeps read the
 		// diff, what more than one proposal raised (review_commit_publish.go).
 		rcRecordProposers(res, finders)
@@ -1535,24 +1570,24 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// KAI_REVIEW_ONE_CLAIM=0 keeps it beside the check's wording instead.
 		oneClaim := rcOneClaimOn()
 		if oneClaim {
-			rcHumanize(publicationCtx, prov, intent, res)
+			rcHumanize(publicationCtx, prov, intent, res, callLog)
 			if n, kept := rcApplyOneClaim(res, earlier); n+kept > 0 {
 				fmt.Fprintf(os.Stderr, "  one claim: rewrote %d of %d posted finding(s) (kept original: %d)\n", n, n+kept, kept)
 			}
 		}
 		raw = res.Review
 		if !oneClaim {
-			rcHumanize(publicationCtx, prov, intent, res)
+			rcHumanize(publicationCtx, prov, intent, res, callLog)
 		}
 		inc.Challenge = res
 		// One root cause, one finding: a short call groups the confirmed
 		// findings that repeat each other (review_commit_group.go).
-		grouped, groupFolds := rcGroupDuplicateIssues(publicationCtx, prov, gateModel, raw, earlier)
-		if folded := len(groupFolds); folded > 0 {
+		grouped, grouping := rcGroupDuplicateIssues(publicationCtx, prov, gateModel, raw, earlier, callLog)
+		if folded := len(grouping.Folds); folded > 0 {
 			fmt.Fprintf(os.Stderr, "  grouping: %d repeated finding(s) folded into the one they repeat\n", folded)
 			raw = grouped
 		}
-		trace.groupFolds(groupFolds)
+		trace.grouping(grouping)
 		trace.annotate(res, finders)
 	}
 	// No review, and no checked sweep finding to publish under its account.
@@ -2104,15 +2139,15 @@ func rcIncompleteProse(inc *rcIncomplete) string {
 // published text like "<tool_call>kai_code_read add.go" under "Nothing jumped
 // out". A reply with nothing usable is asked for once more on the same model,
 // then — when the server sent the set's backups — on each backup in order.
-func rcConcludeFromTranscript(ctx context.Context, prov provider.Provider, model string, transcript []message.Message) (string, string) {
+func rcConcludeFromTranscript(ctx context.Context, prov provider.Provider, model string, transcript []message.Message, callLog *rcCallLog) (string, string) {
 	first := rcStageModel(rcStageConclusion, model)
 	if !rcPartialOn() {
-		return rcConcludeWithModel(ctx, prov, rcStageConclusion, first, transcript)
+		return rcConcludeWithModel(ctx, prov, rcStageConclusion, first, transcript, callLog)
 	}
 	// This walks the backups itself, so each call is a plain one.
 	ctx = rcWithoutSendBackups(ctx)
 	attempt := func(m string) (string, string) {
-		text, category := rcConcludeWithModel(ctx, prov, rcStageConclusion, m, transcript)
+		text, category := rcConcludeWithModel(ctx, prov, rcStageConclusion, m, transcript, callLog)
 		if text == "" {
 			return "", category
 		}
@@ -2182,7 +2217,7 @@ func rcConclusionPrompt(partialOn bool) string {
 // for a finder whose transcript must be concluded by the model that wrote it
 // (the second finder, review_commit_ensemble.go). stage labels the call:
 // rcStageConclusion for the main finder, <finder>_conclusion for the others.
-func rcConcludeWithModel(ctx context.Context, prov provider.Provider, stage, model string, transcript []message.Message) (string, string) {
+func rcConcludeWithModel(ctx context.Context, prov provider.Provider, stage, model string, transcript []message.Message, callLog *rcCallLog) (string, string) {
 	if len(transcript) == 0 {
 		return "", "no_transcript"
 	}
@@ -2212,7 +2247,7 @@ func rcConcludeWithModel(ctx context.Context, prov provider.Provider, stage, mod
 			MaxTokens:       rcTokensFor(2500, rcStageEffort(rcStageConclusion)),
 			Messages:        m,
 			ReasoningEffort: rcStageEffort(rcStageConclusion),
-		})
+		}, callLog)
 	}
 	resp, err := send(msgs)
 	if err != nil {
