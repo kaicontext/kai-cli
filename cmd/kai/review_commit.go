@@ -569,6 +569,10 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// challenge is the publication gate's structured record from whichever path
 	// ran: each allegation's and decision's final status.
 	var challenge *rcChallengeResult
+	// What each stage decides about each finding, for the benchmark
+	// (review_commit_trace.go): nil, recording nothing, unless
+	// KAI_REVIEW_TRACE=1 on a grounded review.
+	var trace *rcTrace
 	if fast {
 		// The fast pass may substitute a non-reasoning model for the DRAFT. The
 		// CHALLENGE — the publication gate — uses the configured challenge
@@ -618,8 +622,12 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain))
 		// The publication gate reads the reviewed commit to settle what the
 		// reviewer's own tool results do not show (review_commit_repo.go).
-		gateCtx := rcWithRepo(ctx, rcNewRepo(reviewCommitBase, ref, hash))
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep)
+		gateRepo := rcNewRepo(reviewCommitBase, ref, hash)
+		gateCtx := rcWithRepo(ctx, gateRepo)
+		if rcReviewTraceOn() {
+			trace = newRcTrace(rcTraceFileReader(hash, gateRepo))
+		}
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, trace)
 		if err != nil {
 			return err
 		}
@@ -711,9 +719,12 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	claims := make([]finding.Claim, 0, len(risks))
 	tree := rcTreeFiles(hash)
 	for _, r := range risks {
-		r = rcLocateNamedIssue(hash, r, tree, rcFileLines)
-		claims = append(claims, rcGroundIssue(hash, r, tree, rcFileLines))
+		located := rcLocateNamedIssue(hash, r, tree, rcFileLines)
+		claim := rcGroundIssue(hash, located, tree, rcFileLines)
+		trace.published(r, located, claim)
+		claims = append(claims, claim)
 	}
+	trace.finish(challenge)
 
 	f := finding.Finding{
 		ID:      rcFindingID(hash),
@@ -1014,7 +1025,9 @@ func rcRepoHeader(repo string) string {
 // focus, when not nil, is a re-review's files to read again
 // (review_commit_rescope.go): the turn budget and the coverage gate are sized
 // to it rather than to every changed file.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult) (string, *rcIncomplete, error) {
+// trace records what each stage decides about each finding, for the
+// benchmark (review_commit_trace.go); nil records nothing.
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, trace *rcTrace) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1393,9 +1406,11 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	}
 	// Findings written as prose bullets with no ISSUES section in the coda
 	// (review_commit_prose_issues.go).
+	fromProse := false
 	if recovered, n := rcRecoverProseIssues(raw); n > 0 {
 		fmt.Fprintf(os.Stderr, "  coda had no ISSUES section — %d located bullet(s) taken from the prose\n", n)
 		raw = recovered
+		fromProse = true
 	}
 	// The second finder's issues join the first's before the sweep and the
 	// check (review_commit_ensemble.go), and before the earlier-point tags and
@@ -1407,26 +1422,16 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	finders := newRcFinderLedger()
 	if rcUsableCoda(raw) {
 		finders.addAll(rcIssuesOf(raw), rcFinderMain)
-	}
-	// What each stage decides about each finding, for the benchmark
-	// (review_commit_trace.go): nil, recording nothing, unless
-	// KAI_REVIEW_TRACE=1.
-	var trace *rcTrace
-	if rcReviewTraceOn() {
-		repo := rcRepoFrom(publicationCtx)
-		trace = newRcTrace(func(path string) ([]string, bool) {
-			if repo != nil {
-				path = repo.changedPath(path)
-			}
-			return rcFileLines(hash, path)
-		})
+		trace.proposeDraft(rcFinderMain, inc.Model, rcIssuesOf(raw), fromProse)
 	}
 	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders, trace)
-	specIssues, specBy := rcAwaitSpecialists(specialists)
+	specIssues, specBy := rcAwaitSpecialists(specialists, trace)
 	raw = rcWithSpecialists(raw, specIssues, specBy, finders, trace)
 	// Which ISSUES are earlier points is set aside while the bullets are
 	// merged, folded and challenged by their wording (review_commit_earlier.go).
+	tagged := raw
 	raw, earlier := rcTakeEarlierTags(raw)
+	trace.editedDraft("tags taken off", tagged, raw)
 	// The reviewer's account of the previous review's points
 	// (review_commit_status.go): read now, because the published review is
 	// reassembled from the fact-check and carries no EARLIER list.
@@ -1454,8 +1459,9 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		rcNoteSweepGaps(sw)
 	}
 	if reviewable {
-		// The sweeps' own repeats, dropped beside the review.
-		trace.addMerges(sw.Merged)
+		// Every bullet the sweeps wrote, and the repeats they dropped beside
+		// the review.
+		trace.sweepProposals(sw)
 		if len(sw.Issues) > 0 {
 			before := len(rcIssuesOf(raw))
 			// As the sweeps wrote them, for the stage record.
@@ -1468,6 +1474,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 			for i, is := range sw.Issues {
 				stripped, tags := rcSplitTags(is)
 				sw.Issues[i] = strings.TrimSpace(stripped)
+				trace.editPending(is, sw.Issues[i], "tags taken off")
 				if tags != "" {
 					if earlier == nil {
 						earlier = map[string]string{}
@@ -1485,7 +1492,9 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		// A point whose every cited line is a comment is a nit, whatever
 		// the model called it (review_commit_nitline.go).
+		unmarked := raw
 		raw = rcMarkCommentNits(raw, func(path string) ([]string, bool) { return rcFileLines(hash, path) })
+		trace.editedDraft("marked a nit: every line it cites is a comment", unmarked, raw)
 		fmt.Fprintln(os.Stderr, "  challenging proposed defects before publication…")
 		gateModel := rcChallengeModel(model)
 		if gateModel != model {

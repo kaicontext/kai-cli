@@ -199,6 +199,9 @@ type rcCitationRef struct {
 	// shown, or "file" line numbers of Path as printed by kai_view.
 	Coord string `json:"coord"`
 	Path  string `json:"path,omitempty"`
+	// text is the cited lines, at most rcMaxCitedLines, for a candidate's
+	// history (review_commit_history.go).
+	text string
 }
 
 // Final statuses. "unverified" from the model becomes "unresolved" here: the
@@ -305,9 +308,13 @@ type rcChallengeResult struct {
 	// CheckInput is what the check was given, saved only with
 	// KAI_REVIEW_SAVE_CHECK_INPUT on (review_commit_checkinput.go).
 	CheckInput *rcCheckInput `json:"checkInput,omitempty"`
-	// Merges is what the merges before the check dropped, recorded only with
-	// KAI_REVIEW_TRACE=1 (review_commit_trace.go).
-	Merges *rcMergeSummary `json:"merges,omitempty"`
+	// Merges is what the merges before the check dropped, Trace every finder
+	// bullet's history, and TraceAccounting the check that each history ends
+	// in one place; recorded only with KAI_REVIEW_TRACE=1
+	// (review_commit_trace.go, review_commit_history.go).
+	Merges          *rcMergeSummary    `json:"merges,omitempty"`
+	Trace           []rcCandidateTrace `json:"trace,omitempty"`
+	TraceAccounting *rcTraceAccounting `json:"traceAccounting,omitempty"`
 
 	// What the answer said about coverage and the verdict, kept so batches of
 	// one draft (rcChallengeBatches) can be reassembled into one review.
@@ -660,6 +667,7 @@ func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, d
 	// withheld and why; when the gate fails, the whole draft is withheld and
 	// there is no result to record them on.
 	draft, speculative := rcWithoutSpeculativeIssues(draft)
+	trace.speculative(speculative)
 	if review, ok := rcReviewWithoutSpeculation(draft, speculative); ok {
 		res := &rcChallengeResult{Review: review}
 		for i, a := range speculative {
@@ -1110,11 +1118,12 @@ func rcResolveEvidence(item int, evidence []rcCheckEvidence, sources []rcSource)
 		}
 		// The system extracts the cited lines; only a location that does not
 		// exist fails. Whether the lines support the claim is not checked.
-		if _, reason, ok := rcExtractCitation(sources, ev); !ok {
+		cited, reason, ok := rcExtractCitation(sources, ev)
+		if !ok {
 			problems = append(problems, rcCitationProblem{Item: item, Citation: citationIndex + 1, Source: ev.Source, SourceCount: len(sources), LineStart: ev.LineStart, LineEnd: ev.LineEnd, Reason: reason})
 			continue
 		}
-		ref := rcCitationRef{Source: ev.Source, LineStart: ev.LineStart, LineEnd: ev.LineEnd, Coord: sources[ev.Source-1].Coord}
+		ref := rcCitationRef{Source: ev.Source, LineStart: ev.LineStart, LineEnd: ev.LineEnd, Coord: sources[ev.Source-1].Coord, text: rcCitedText(cited)}
 		if ref.Coord == rcCoordFile {
 			ref.Path = sources[ev.Source-1].Path
 		}
