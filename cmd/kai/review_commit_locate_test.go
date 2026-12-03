@@ -206,6 +206,62 @@ func TestPatchViewNumbersTheNewSide(t *testing.T) {
 	}
 }
 
+// rcLocPureDeletion is git's --unified=0 diff (rcNewRepo's) of f.txt, lines
+// "line1".."line20", losing line 3 and lines 10-11, and g.txt losing its first
+// line: hunks with an empty new side ("+8,0").
+const rcLocPureDeletion = "diff --git a/f.txt b/f.txt\n" +
+	"--- a/f.txt\n" +
+	"+++ b/f.txt\n" +
+	"@@ -3 +2,0 @@ line2\n" +
+	"-line3\n" +
+	"@@ -10,2 +8,0 @@ line9\n" +
+	"-line10\n" +
+	"-line11\n" +
+	"diff --git a/g.txt b/g.txt\n" +
+	"--- a/g.txt\n" +
+	"+++ b/g.txt\n" +
+	"@@ -1 +0,0 @@\n" +
+	"-first\n"
+
+func TestPatchViewAnchorsAnEmptyNewSideOnTheLineBefore(t *testing.T) {
+	// An empty new side's start already names the line before the deletion,
+	// so the removed lines sit on it, where rcChangedRanges records the hunk.
+	// A deletion at the top of the file has no line before it: line 1.
+	removed := rcRemovedLines(rcLocPureDeletion)
+	want := map[string][]rcViewLine{
+		"f.txt": {{2, "line3"}, {8, "line10"}, {8, "line11"}},
+		"g.txt": {{1, "first"}},
+	}
+	for path, w := range want {
+		got := removed[path]
+		if len(got) != len(w) {
+			t.Fatalf("%s removed = %v, want %v", path, got, w)
+		}
+		for i := range w {
+			if got[i] != w[i] {
+				t.Errorf("%s removed %d = %+v, want %+v", path, i, got[i], w[i])
+			}
+		}
+	}
+	if got, want := rcChangedRanges(rcLocPureDeletion)["f.txt"], [][2]int{{2, 2}, {8, 8}}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("f.txt changed = %v, want %v", got, want)
+	}
+
+	// Through a finder with tools: a quoted deleted line places the finding
+	// on the line the deletion follows.
+	var lines []string
+	for n := 1; n <= 20; n++ {
+		if n != 3 && n != 10 && n != 11 {
+			lines = append(lines, fmt.Sprintf("line%d", n))
+		}
+	}
+	repo := &rcRepo{changed: rcChangedRanges(rcLocPureDeletion), removed: removed}
+	loc := rcFileLocator("h", repo, rcLocTree("f.txt"), rcLocFiles(map[string]string{"f.txt": strings.Join(lines, "\n") + "\n"}))
+	if got, rec := rcLocateItem("f.txt:30 — x ⟦code:line10⟧", loc, rcFinderMain); got != "f.txt:8 — x" || rec.Match != rcMatchRemoved {
+		t.Errorf("got %q (%+v), want f.txt:8, removed", got, rec)
+	}
+}
+
 func TestPatchLocatorSearchesOnlyWhatWasShown(t *testing.T) {
 	// The same line in two hunks: only the hunks' lines count, and the
 	// nearest of them to the model's number wins.
