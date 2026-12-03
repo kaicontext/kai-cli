@@ -63,7 +63,15 @@ ARG KAI_VERSION=
 # Build against local sources via replace directives (deterministic — overrides
 # the pinned kai-engine v0.1.3 / kai-core v0.1.0 with the checked-out code, at
 # any version). CC points at the target-arch cross compiler for CGO.
-RUN set -eux; \
+#
+# kai-core is the exception for kai: it is built from the RELEASED module that
+# go.mod names, fetched with the gh_token build secret, not from ../kai-core.
+# kai-engine keys its reuse of parse results on kai-core's released version
+# and checksum (snapshot/parse_reuse.go), and a directory replace has neither,
+# so a kai built that way parses every file on every run. Without the secret
+# the build falls back to ../kai-core and says so. The secret is mounted for
+# this step only and is not in any layer.
+RUN --mount=type=secret,id=gh_token set -eux; \
     case "$TARGETARCH" in \
       amd64) CC=x86_64-linux-gnu-gcc ;; \
       arm64) CC=aarch64-linux-gnu-gcc ;; \
@@ -71,9 +79,22 @@ RUN set -eux; \
     esac; \
     cd kai-cli; \
     go mod edit -replace github.com/kaicontext/kai-engine=../kai-engine; \
-    go mod edit -replace github.com/kaicontext/kai-core=../kai-core; \
+    if [ -s /run/secrets/gh_token ]; then \
+      set +x; \
+      git config --global url."https://x-access-token:$(cat /run/secrets/gh_token)@github.com/".insteadOf "https://github.com/"; \
+      set -x; \
+      export GOPRIVATE='github.com/kaicontext/*'; \
+    else \
+      echo "WARNING: no gh_token secret: kai-core is built from ../kai-core, so kai reuses no parse results"; \
+      go mod edit -replace github.com/kaicontext/kai-core=../kai-core; \
+    fi; \
     CC="$CC" CGO_ENABLED=1 GOOS=linux GOARCH="$TARGETARCH" \
-      go build -trimpath -ldflags="-w -s${KAI_VERSION:+ -X main.Version=$KAI_VERSION}" -o /out/kai ./cmd/kai
+      go build -trimpath -ldflags="-w -s${KAI_VERSION:+ -X main.Version=$KAI_VERSION}" -o /out/kai ./cmd/kai; \
+    rm -f /root/.gitconfig; \
+    go version -m /out/kai | grep 'kaicontext/kai-core' | tee /out/kai-core.dep; \
+    if [ -s /run/secrets/gh_token ] && ! grep -Eq 'kai-core[[:space:]]+v[0-9][^[:space:]]*[[:space:]]+h1:' /out/kai-core.dep; then \
+      echo "kai was not built against a released kai-core (version and checksum missing from its build info)"; exit 1; \
+    fi
 
 # kit — the coding harness a Cloud Agent job runs. Same replace treatment as
 # kai-cli above, and it must be explicit: kai-tui carries these replaces in a

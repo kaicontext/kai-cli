@@ -218,6 +218,17 @@ jobs:
             SUMMARY="${SUMMARY}${m}=${REF}@${SHA:0:12} "
             echo "${m//-/_}_sha=$SHA" >> "$GITHUB_OUTPUT"
           done
+          # kai is compiled against the kai-core that kai-cli's go.mod names
+          # (the released module, see the Dockerfile), not against ws/kai-core.
+          # The table above says kai-core is $KAI_CORE_REF, so that is only
+          # true when the two are the same version. Stop when they are not:
+          # kai-cli has to adopt the new kai-core before an image is built.
+          KAI_GOMOD_CORE="$(awk '$1=="github.com/kaicontext/kai-core"{print $2; exit}' ws/kai-cli/go.mod)"
+          if [ "$KAI_GOMOD_CORE" != "$KAI_CORE_REF" ]; then
+            echo "kai-cli $KAI_CLI_REF requires kai-core ${KAI_GOMOD_CORE:-<none>}, but the newest kai-core tag is $KAI_CORE_REF."
+            echo "kai would be built against one and labelled as the other. Release a kai-cli that requires $KAI_CORE_REF first."
+            exit 1
+          fi
           echo "summary=$SUMMARY" >> "$GITHUB_OUTPUT"
           # The versions the binaries must REPORT: the tag minus its v, which
           # is the form ci.yml's release builds stamp into kai and the form
@@ -253,6 +264,11 @@ jobs:
           # update is available from a version that is not running.
           build-args: |
             KAI_VERSION=${{ steps.refs.outputs.kai_version }}
+          # Lets the kai build fetch the RELEASED kai-core module instead of
+          # compiling ../kai-core, which is what keeps parse reuse on in the
+          # image (see the Dockerfile). Mounted for that one step, in no layer.
+          secrets: |
+            gh_token=${{ steps.token.outputs.token }}
           tags: |
             ${{ env.IMAGE }}:cli-${{ steps.refs.outputs.kai_cli_sha }}
             ${{ env.IMAGE }}:run-${{ github.run_number }}

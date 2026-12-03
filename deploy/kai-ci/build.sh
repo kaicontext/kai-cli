@@ -81,11 +81,15 @@ if [ "$PUSH" = "1" ]; then
   OUTPUT="--push"
 fi
 
+# With GH_TOKEN set (a token that can read kaicontext/kai-core), kai is built
+# against the released kai-core module and reuses parse results. Without it,
+# kai is built from ../kai-core and parses every file on every run.
 echo "Building $IMAGE:$TAG ($PLATFORM) from $ROOT …"
 docker buildx build \
   --platform "$PLATFORM" \
   -f "$ROOT/kai-cli/deploy/kai-ci/Dockerfile" \
   -t "$IMAGE:$TAG" \
+  ${GH_TOKEN:+--secret id=gh_token,env=GH_TOKEN} \
   $OUTPUT \
   "$ROOT"
 
