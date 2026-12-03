@@ -23,7 +23,8 @@ package main
 //     the code;
 //   - description: whether the review writes the pull request description a
 //     person would write (review_commit_description.go), which kai-server
-//     adds to the pull request's body — on or off (true and false too).
+//     adds to the pull request's body — on or off (true/false and yes/no
+//     too).
 //     Unset, the org or repository setting decides (KAI_REVIEW_DESCRIPTION),
 //     and with neither it is off. Carried in the finding bundle as
 //     description_setting, for kai-server to prefer it to that setting;
@@ -119,13 +120,13 @@ func rcActiveDescriptionSetting() string {
 }
 
 // rcParseDescriptionSetting normalizes a description value to "on" or "off".
-// YAML 1.2 reads on and off as strings and true and false as booleans; a
-// maintainer may write either, in any case.
+// YAML 1.2 reads on, off, yes and no as strings and true and false as
+// booleans; a maintainer may write any of them, in any case.
 func rcParseDescriptionSetting(v string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "on", "true":
+	case "on", "true", "yes":
 		return "on", true
-	case "off", "false":
+	case "off", "false", "no":
 		return "off", true
 	}
 	return "", false
@@ -177,7 +178,7 @@ func rcParseRules(data []byte, source string) (*rcRepoRules, error) {
 	if strings.TrimSpace(f.Description) != "" {
 		d, ok := rcParseDescriptionSetting(f.Description)
 		if !ok {
-			return nil, fmt.Errorf("review rules %s: description %q must be on or off", source, f.Description)
+			return nil, fmt.Errorf("review rules %s: description %q must be on or off (or true, false, yes, no)", source, f.Description)
 		}
 		r.Description = d
 	}

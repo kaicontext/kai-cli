@@ -275,6 +275,10 @@ func TestParseRulesDescription(t *testing.T) {
 		{"description: True\n", "on"},
 		{"description: FALSE\n", "off"},
 		{"description: \"on\"\n", "on"},
+		{"description: yes\n", "on"},
+		{"description: no\n", "off"},
+		{"description: YES\n", "on"},
+		{"description: No\n", "off"},
 		{"instructions: hi\n", ""},
 		{"description:\n", ""},
 	} {
@@ -289,7 +293,7 @@ func TestParseRulesDescription(t *testing.T) {
 	}
 	// An invalid value is handled as an invalid detail is: the file is an
 	// error naming the key, and the review runs without it.
-	for _, bad := range []string{"description: yes\n", "description: 1\n", "description: maybe\n"} {
+	for _, bad := range []string{"description: y\n", "description: 1\n", "description: maybe\n", "description: enabled\n"} {
 		if _, err := rcParseRules([]byte(bad), "test"); err == nil || !strings.Contains(err.Error(), "description") {
 			t.Errorf("%q: err = %v, want an error naming description", bad, err)
 		}
