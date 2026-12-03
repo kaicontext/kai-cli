@@ -22,8 +22,9 @@ import (
 // reviews lost this way or to the job clock ("challenge call: context
 // deadline exceeded", "resubmission still rejected"), with the defects
 // already drafted. Checking a few allegations per call keeps each call short,
-// runs them side by side, and confines a failure to its own batch: those
-// allegations are listed as not verified, and every other batch publishes.
+// runs them side by side once the first has warmed the prompt cache, and
+// confines a failure to its own batch: those allegations are listed as not
+// verified, and every other batch publishes.
 
 var (
 	rcChallengeBatchSize     = 5
@@ -49,6 +50,7 @@ func rcChallengeBatches(ctx context.Context, prov provider.Provider, model, draf
 // many, without reconciling verdicts across batches.
 func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
 	prose, issues, decisions, _, _, _ := rcParseReviewOutput(draft)
+	sources, extra = rcSharedEvidence(sources, extra, issues)
 	if len(issues) <= rcChallengeBatchSize {
 		res, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, issues), sandbox)
 		if err == nil || len(issues) < 2 || ctx.Err() != nil {
@@ -66,7 +68,7 @@ func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, d
 		batches = append(batches, issues[lo:hi])
 	}
 	fmt.Fprintf(os.Stderr, "  challenge: %d allegations in %d batches\n", len(issues), len(batches))
-	results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox)
+	results, errs := rcRunBatchesWarm(ctx, prov, model, prose, decisions, batches, sources, extra, sandbox)
 	batches, results, errs = rcRetryFailedBatches(ctx, prov, model, prose, decisions, batches, results, errs, sources, extra, sandbox)
 	return rcMergeBatches(batches, decisions, results, errs)
 }
@@ -75,6 +77,19 @@ func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, d
 // for none) also carries the draft's decisions.
 func rcRunBatches(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, decisionsAt int, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox) ([]*rcChallengeResult, []error) {
 	return rcRunBatchesN(ctx, prov, model, prose, decisions, decisionsAt, batches, sources, extra, sandbox, rcChallengeBatchParallel)
+}
+
+// rcRunBatchesWarm checks the first batch alone, with the decisions, then the
+// rest side by side. Every batch's prompt opens with the same evidence
+// (rcSharedEvidence), and a provider can reuse a prompt prefix only once it
+// has processed it: batches sent together each paid for the evidence in full.
+func rcRunBatchesWarm(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox) ([]*rcChallengeResult, []error) {
+	results, errs := rcRunBatchesN(ctx, prov, model, prose, decisions, 0, batches[:1], sources, extra, sandbox, 1)
+	if len(batches) == 1 {
+		return results, errs
+	}
+	rest, restErrs := rcRunBatchesN(ctx, prov, model, prose, decisions, -1, batches[1:], sources, extra, sandbox, rcChallengeBatchParallel)
+	return append(results, rest...), append(errs, restErrs...)
 }
 
 // rcRunBatchesN is rcRunBatches with at most parallel calls at once.
@@ -191,32 +206,74 @@ func rcBatchSources(sources, extra []rcSource, issues []string) []rcSource {
 	if len(extra) == 0 {
 		return sources
 	}
-	paths := map[string]bool{}
-	for _, is := range issues {
-		if p, _, ok := rcIssueLocation(is); ok {
-			paths[p] = true
-		}
-	}
+	paths := rcIssuePaths(issues)
 	out := append([]rcSource(nil), sources...)
-	size := 0
-	for _, s := range sources {
-		size += len(s.Text)
-	}
+	size := rcSourcesSize(sources)
 	for _, s := range extra {
-		relevant := false
-		for p := range paths {
-			if strings.Contains(s.Text, "+++ b/"+p) || strings.Contains(s.Text, "--- a/"+p) || rcContains(s.ForPaths, p) {
-				relevant = true
-				break
-			}
-		}
-		if !relevant || size+len(s.Text) > rcEvidenceLimit*3/4 {
+		if !rcCoversPaths(s, paths) || size+len(s.Text) > rcEvidenceLimit*3/4 {
 			continue
 		}
 		out = append(out, s)
 		size += len(s.Text)
 	}
 	return out
+}
+
+// rcSharedEvidence is the evidence every batch of one draft can share: the
+// base sources plus each extra source that covers a file any of the draft's
+// allegations names, with no extras left to select per batch. The prompt opens
+// with the evidence, so identical evidence is one prefix the provider caches
+// across batches, where per-batch extras made the prompts diverge right after
+// the base sources. Each batch still receives every extra it would have
+// selected alone. When they do not all fit under the evidence limit, the
+// inputs come back unchanged and each batch selects its own, as before.
+func rcSharedEvidence(sources, extra []rcSource, issues []string) ([]rcSource, []rcSource) {
+	if len(extra) == 0 {
+		return sources, extra
+	}
+	paths := rcIssuePaths(issues)
+	out := append([]rcSource(nil), sources...)
+	size := rcSourcesSize(sources)
+	for _, s := range extra {
+		if !rcCoversPaths(s, paths) {
+			continue
+		}
+		size += len(s.Text)
+		if size > rcEvidenceLimit*3/4 {
+			return sources, extra
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// rcIssuePaths is the set of files the issues' locations name.
+func rcIssuePaths(issues []string) map[string]bool {
+	paths := map[string]bool{}
+	for _, is := range issues {
+		if p, _, ok := rcIssueLocation(is); ok {
+			paths[p] = true
+		}
+	}
+	return paths
+}
+
+// rcCoversPaths reports whether an extra source bears on one of these files.
+func rcCoversPaths(s rcSource, paths map[string]bool) bool {
+	for p := range paths {
+		if strings.Contains(s.Text, "+++ b/"+p) || strings.Contains(s.Text, "--- a/"+p) || rcContains(s.ForPaths, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func rcSourcesSize(sources []rcSource) int {
+	size := 0
+	for _, s := range sources {
+		size += len(s.Text)
+	}
+	return size
 }
 
 // rcMergeBatches assembles one result from the batches. A failed batch's
