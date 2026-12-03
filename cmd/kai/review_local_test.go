@@ -351,6 +351,8 @@ func TestLocalReviewEndToEnd(t *testing.T) {
 	t.Setenv("KAI_CHALLENGE_MODEL", "openai/gpt-5.6-sol")
 	t.Setenv("KAI_FAST_MODEL", "z-ai/glm-5.2")
 	t.Setenv("KAI_PROVIDER", "openrouter")
+	// Even with the description turned on, a local review does not ask for one.
+	t.Setenv("KAI_REVIEW_DESCRIPTION", "on")
 
 	oldKaiDir, oldFormat, oldBase, oldProfile := kaiDir, reviewCommitFormat, reviewCommitBase, rcActiveProfile
 	kaiDir, reviewCommitFormat, reviewCommitLocal = t.TempDir(), "json", true
