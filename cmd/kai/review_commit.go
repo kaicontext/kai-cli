@@ -1226,9 +1226,13 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// tightens. Zero-value Speed resolves KAI_SPEED → thorough (a no-op).
 	agent.ApplyEffort(&opts, 0)
 
-	// A second finder on another model family reviews beside the first
-	// (review_commit_ensemble.go); its issues join the draft before the check.
-	second := rcStartSecondFinder(ctx, publicationCtx, opts, prov)
+	// A second finder on another model family reviews beside the first, or
+	// after it with rcFinder2AfterMain (review_commit_ensemble.go); its issues
+	// join the draft before the check.
+	var second *rcSecondFinder
+	if !rcFinder2AfterMain {
+		second = rcStartSecondFinder(ctx, publicationCtx, opts, prov)
+	}
 	// Specialist finders review beside both, each with one focus
 	// (review_commit_specialists.go); off unless a stage names a model.
 	specialists := rcStartSpecialists(ctx, publicationCtx, opts, prov)
@@ -1417,6 +1421,10 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	finders := newRcFinderLedger()
 	if rcUsableCoda(raw) {
 		finders.addAll(rcIssuesOf(raw), rcFinderMain)
+	}
+	if rcFinder2AfterMain {
+		deadline, _ := ctx.Deadline()
+		second = rcStartSeededFinder(ctx, publicationCtx, opts, prov, transcript, time.Until(deadline))
 	}
 	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders)
 	specIssues, specBy := rcAwaitSpecialists(specialists)
