@@ -219,8 +219,11 @@ func TestTraceRecordsTheScoreChange(t *testing.T) {
 // The gate records, for every allegation it tests, the rule that decided,
 // the cited line nearest the change, the changed line nearest that, and the
 // distance between; and it counts a single-vote hold whose defect two
-// finders proposed.
+// finders proposed. Votes count linked allegations here: counting one per
+// finder (the default, rcFinderVotesOn) gives a defect two finders proposed
+// two votes, so no such hold is left to count.
 func TestTraceRecordsWhatTheGateTested(t *testing.T) {
+	t.Setenv("KAI_REVIEW_FINDER_VOTES", "0")
 	res := gateFixture()
 	ledger := newRcFinderLedger()
 	ledger.add("a.go:12 — raised once", rcFinderMain, rcFinderSweep)

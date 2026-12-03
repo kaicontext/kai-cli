@@ -50,6 +50,7 @@ const (
 	rcFakeAgent       = "agent"
 	rcFakeConclusion  = "conclusion"
 	rcFakeSweep       = "sweep"
+	rcFakeQuickDraft  = "quick_draft"
 	rcFakeFactcheck   = "factcheck"
 	rcFakeRank        = "rank"
 	rcFakeGroup       = "group"
@@ -91,6 +92,11 @@ type rcFakeScenario struct {
 	Conclusion string
 	// Sweep answers a sweep chunk: "bug" (the default) or "none".
 	Sweep string
+	// SweepReply, when set, is every sweep chunk's answer, verbatim.
+	SweepReply string
+	// Review, when set, is the review every finder agent, conclusion and fast
+	// draft writes, in place of rcFakeReview.
+	Review string
 	// Fault decides each request's fault; nil is none.
 	Fault func(step, model string, rng *rand.Rand) string
 	// Summarise reports nearly full context windows on agent turns, so the
@@ -197,6 +203,8 @@ func (f *rcFakeModelServer) classify(req *rcFakeRequest) string {
 		return rcFakeDescription
 	case strings.Contains(system, rcFakePrefix(rcSweepSystem)):
 		return rcFakeSweep
+	case strings.Contains(system, rcFakePrefix(rcFastReviewSystem)):
+		return rcFakeQuickDraft
 	case strings.Contains(system, rcFakePrefix(rcRankSystem)):
 		return rcFakeRank
 	case strings.Contains(system, rcFakePrefix(rcGroupSystem)):
@@ -274,6 +282,9 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 	case rcFakeSummary:
 		return "The reviewer read calc/calc.go and calc/total.go.", nil
 	case rcFakeSweep:
+		if f.scenario.SweepReply != "" {
+			return f.scenario.SweepReply, nil
+		}
 		if f.scenario.Sweep == "none" {
 			return "ISSUES:\n- (none)\n", nil
 		}
@@ -285,7 +296,9 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		case "empty":
 			return "", nil
 		}
-		return rcFakeReview(), nil
+		return f.review(), nil
+	case rcFakeQuickDraft:
+		return f.review(), nil
 	case rcFakeFactcheck:
 		return "", &rcFakeToolCall{Name: "submit_review", Args: rcFakeFactcheckAnswer(lastUser, req)}
 	case rcFakeRank:
@@ -334,9 +347,17 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		if behaviour == "prose" {
 			return "I read both files. The change looks reasonable.", nil
 		}
-		return rcFakeReview(), nil
+		return f.review(), nil
 	}
 	return "ok", nil
+}
+
+// review is the scenario's review, else the healthy one.
+func (f *rcFakeModelServer) review() string {
+	if f.scenario.Review != "" {
+		return f.scenario.Review
+	}
+	return rcFakeReview()
 }
 
 // rcFakeReview is a healthy review of the seeded bug.
@@ -598,10 +619,17 @@ func (b rcFakeBundle) FindsTheBugs() bool {
 // bundle ("" when none was written) and the run's error.
 func rcFakeRunReview(t *testing.T) (string, error) {
 	t.Helper()
+	return rcFakeRunReviewAt(t, true)
+}
+
+// rcFakeRunReviewAt is rcFakeRunReview at the depth given: deep false runs
+// the fast pass.
+func rcFakeRunReviewAt(t *testing.T, deep bool) (string, error) {
+	t.Helper()
 	// The review sets process-wide state (the active profile among it); put it
 	// back so a later test does not resolve its models from this review's set.
 	oldKaiDir, oldFormat, oldDeep, oldProfile := kaiDir, reviewCommitFormat, reviewCommitDeep, rcActiveProfile
-	reviewCommitFormat, reviewCommitDeep = "json", true
+	reviewCommitFormat, reviewCommitDeep = "json", deep
 	t.Cleanup(func() {
 		kaiDir, reviewCommitFormat, reviewCommitDeep, rcActiveProfile = oldKaiDir, oldFormat, oldDeep, oldProfile
 	})

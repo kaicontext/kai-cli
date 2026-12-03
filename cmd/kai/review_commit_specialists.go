@@ -43,8 +43,8 @@ var rcSpecialistStages = []string{rcStageSpecLogic, rcStageSpecSecurity, rcStage
 const rcSpecialistContract = `
 
 OUTPUT CONTRACT FOR THIS FOCUS. Report only defects inside your focus; other reviewers cover the rest. Write every ISSUES bullet in exactly this shape, on one line:
-- path:line — <the mechanism: what the code does wrong> | trigger: <the concrete input, caller, state or configuration that reaches it, and why that occurs today> | evidence: path:line[, path:line] | consequence: <what goes wrong, for whom>
-"evidence" names the lines that show it — the defective line and, where the defect depends on code elsewhere, that code (the caller, the sibling, the definition) — every one of which you opened. A bullet without a trigger or without evidence is discarded. If you find nothing inside your focus, leave ISSUES empty: an empty list is a correct answer.`
+- path:line — <the mechanism: what the code does wrong> | trigger: <the concrete input, caller, state or configuration that reaches it, and why that occurs today> | evidence: path:line[, path:line] | consequence: <what goes wrong, for whom> ` + rcCodeFieldOpen + `<the line that holds the defect, copied exactly>` + rcCodeFieldClose + `
+The code line at the end is copied exactly, as WRITING ISSUES says. "evidence" names the lines that show it — the defective line and, where the defect depends on code elsewhere, that code (the caller, the sibling, the definition) — every one of which you opened. A bullet without a trigger or without evidence is discarded. If you find nothing inside your focus, leave ISSUES empty: an empty list is a correct answer.`
 
 var rcSpecialistFocus = map[string]string{
 	rcStageSpecLogic: `
@@ -133,11 +133,13 @@ func rcStopSpecialists(runs []rcSpecialistRun) {
 // rcAwaitSpecialists waits for every specialist under one shared deadline
 // (rcSecondFinderGrace past the main finder) and returns the bullets that keep
 // the output contract, and which specialists proposed each (keyed by
-// rcFinderKeyOnly), for the finding's origin stage. trace records every
-// bullet they wrote and the ones the contract dropped (nil records nothing).
-func rcAwaitSpecialists(runs []rcSpecialistRun, trace *rcTrace) (kept []string, by map[string][]string) {
+// rcFinderKeyOnly), for the finding's origin stage. Each bullet's line is set
+// from its code line by loc first (review_commit_locate.go), and located says
+// how. trace records every bullet they wrote and the ones the contract
+// dropped (nil records nothing).
+func rcAwaitSpecialists(runs []rcSpecialistRun, loc rcLocator, trace *rcTrace) (kept []string, by map[string][]string, located rcLocated) {
 	if len(runs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	deadline := time.After(rcSecondFinderGrace)
 	take := func(run rcSpecialistRun, r rcFinderResult) {
@@ -157,6 +159,13 @@ func rcAwaitSpecialists(runs []rcSpecialistRun, trace *rcTrace) (kept []string, 
 		trace.propose(run.stage, r.Model, r.Issues)
 		for _, bullet := range dropped {
 			trace.dropByParser(run.stage, bullet, "no trigger or no evidence")
+		}
+		written := good
+		good, at, recs := rcLocateIssues(good, loc, run.stage)
+		rcLogLocated(run.stage, recs)
+		located = located.merge(at)
+		for j := range good {
+			trace.editPending(written[j], good[j], "line set from the code line it quoted")
 		}
 		for _, g := range good {
 			kept = append(kept, g)
@@ -189,10 +198,10 @@ func rcAwaitSpecialists(runs []rcSpecialistRun, trace *rcTrace) (kept []string, 
 				}
 			}
 			rcStopSpecialists(runs)
-			return kept, by
+			return kept, by, located
 		}
 	}
-	return kept, by
+	return kept, by, located
 }
 
 // rcSpecialistContractFilter keeps the bullets that name a trigger and cite
@@ -216,8 +225,8 @@ func rcWithSpecialists(raw string, issues []string, by map[string][]string, find
 	}
 	before := len(rcIssuesOf(raw))
 	merged, matched := rcDraftWithSweepMatched(raw, issues)
-	// Specialists are origins, not proposers: their own ledger, so
-	// Proposers stays the four finders (review_commit_finders.go).
+	// Specialists are origins and voters, not Proposers: their own ledger,
+	// so Proposers stays the four finders (review_commit_finders.go).
 	finders.specialists().merged(issues, matched, by, rcFinderUnknown)
 	trace.draftMerge(rcMergeStepSpecialists, raw, issues, nil, matched, by, rcFinderUnknown)
 	fmt.Fprintf(os.Stderr, "  specialists: %d added to the draft's %d\n", len(rcIssuesOf(merged))-before, before)

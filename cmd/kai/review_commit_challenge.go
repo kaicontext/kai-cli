@@ -234,13 +234,24 @@ type rcAllegationResult struct {
 	Impact string `json:"impact,omitempty"`
 	Fix    string `json:"fix,omitempty"`
 	// DuplicateOf is the allegation the check folded this one into ("Duplicate
-	// of issue N", renumbered from its batch); Votes is how many proposals
-	// raised the same defect (review_commit_publish.go).
+	// of issue N", renumbered from its batch); Votes is the score the publish
+	// gate decides on: one point for each finder behind the defect's vote
+	// group, Voters, or when none is known, one for each allegation in the
+	// group (rcCountVotes, review_commit_publish.go).
 	DuplicateOf int `json:"duplicateOf,omitempty"`
 	Votes       int `json:"votes,omitempty"`
-	// Proposers are the distinct finders that raised this defect, over its
-	// vote group, including repeats the merges dropped
-	// (review_commit_finders.go). Recorded only: the gate counts Votes.
+	// Voters are the finders and specialists that Votes counts, over the
+	// vote group, including repeats the merges dropped, in rcOriginRank
+	// order. VoteGroup is how many allegations the check's duplicates and
+	// the selection's repeats link into the group, itself included: what
+	// Votes counted before (and still does with KAI_REVIEW_FINDER_VOTES=0).
+	// Both recorded only.
+	Voters    []string `json:"voters,omitempty"`
+	VoteGroup int      `json:"voteGroup,omitempty"`
+	// Proposers are the distinct finders among the main finder, the second
+	// finder and the two sweeps that raised this defect, over its vote
+	// group, including repeats the merges dropped (review_commit_finders.go).
+	// Recorded only: the gate counts Votes, which also counts specialists.
 	Proposers []string `json:"proposers,omitempty"`
 	// OriginStage is the stage that produced this defect: the first, in
 	// rcOriginRank order, of the stages behind its vote group — Proposers
@@ -248,6 +259,10 @@ type rcAllegationResult struct {
 	// or quick_draft on the fast pass. Omitted when no stage is known. A
 	// stage name only, for measuring which stages find what gets fixed.
 	OriginStage string `json:"origin_stage,omitempty"`
+	// Location is how the finding's line was set from the code line its
+	// finder quoted (review_commit_locate.go): the model's line, the line
+	// kept, and how the code was matched. Recorded only.
+	Location *rcLocRecord `json:"location,omitempty"`
 	// Original is the check's wording of a finding the one-claim rewrite
 	// replaced (rcApplyOneClaim, review_commit_humanize.go).
 	Original *rcOriginalWording `json:"original,omitempty"`
@@ -259,7 +274,7 @@ type rcAllegationResult struct {
 	Severity string `json:"severity,omitempty"`
 	Rank     string `json:"rank,omitempty"`
 	// VoteBypass marks a defect the cap cut that the vote bypass published
-	// because 3+ proposals raised it (rcVoteBypassCap). Recorded only.
+	// because it had 3+ votes (rcVoteBypassCap). Recorded only.
 	VoteBypass bool `json:"voteBypass,omitempty"`
 	// rankPos is the allegation's place in the selection's answer (publish
 	// list, then minor list); keptReason is the check's reason, which the

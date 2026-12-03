@@ -100,3 +100,28 @@ func TestFastDiffPaths(t *testing.T) {
 		}
 	}
 }
+
+// A prose concern that ends with its code line (review_commit_locate.go) is
+// recovered with the code line kept, so the locator places it like any other
+// bullet; then the saved text leads with the located line and has no field.
+func TestFastRecoverIssuesKeepsTheCodeLine(t *testing.T) {
+	diff := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,3 @@\n func f() int {\n-\treturn a + b\n+\treturn a - b\n }\n"
+	draft := "Fast pass over the diff only.\n\n" +
+		"a.go:9 — f subtracts b instead of adding it, so every sum is wrong. (severity: high) ⟦code:\treturn a - b⟧\n\n" +
+		"INTENT_MATCH: partial\nMERGE_READY: 2"
+	got, n := rcFastRecoverIssues(draft, rcFastDiffPaths(diff, nil))
+	if n != 1 || !strings.HasSuffix(got, "ISSUES:\n- a.go:9 — f subtracts b instead of adding it, so every sum is wrong. (severity: high) ⟦code:\treturn a - b⟧") {
+		t.Fatalf("recovered %d issue(s):\n%s", n, got)
+	}
+	located, _, recs := rcLocateDraft(got, rcDiffLocator(diff), rcStageQuickDraft)
+	_, issues, _, _, _, _ := rcParseReviewOutput(located)
+	if len(issues) != 1 || issues[0] != "a.go:2 — f subtracts b instead of adding it, so every sum is wrong. (severity: high)" {
+		t.Errorf("issues = %q", issues)
+	}
+	if strings.ContainsAny(located, "⟦⟧") {
+		t.Errorf("a code field is left:\n%s", located)
+	}
+	if len(recs) != 1 || recs[0].Cited != 9 || recs[0].Line != 2 || recs[0].Match != rcMatchExact {
+		t.Errorf("records = %+v", recs)
+	}
+}

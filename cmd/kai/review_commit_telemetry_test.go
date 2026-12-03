@@ -31,10 +31,10 @@ func rcSpecialistDone(stage string, issues ...string) rcSpecialistRun {
 func TestOriginStage_SpecialistsAreOriginsNotProposers(t *testing.T) {
 	const repeat = "a.go:10 — dereferences the session user after expiry without a nil check | trigger: an expired session | evidence: a.go:10 | consequence: a panic"
 	const own = "c.go:4 — the retry loop never stops | trigger: a server that always fails | evidence: c.go:4 | consequence: a hung job"
-	issues, by := rcAwaitSpecialists([]rcSpecialistRun{
+	issues, by, _ := rcAwaitSpecialists([]rcSpecialistRun{
 		rcSpecialistDone(rcStageSpecLogic, repeat, own),
 		rcSpecialistDone(rcStageSpecSecurity, repeat, "d.go:1 — no trigger or evidence: dropped by the contract"),
-	}, nil)
+	}, nil, nil)
 	if len(issues) != 3 {
 		t.Fatalf("issues = %q, want the three contract bullets", issues)
 	}
@@ -82,7 +82,9 @@ func TestOriginStage_SpecialistsAreOriginsNotProposers(t *testing.T) {
 }
 
 // The origin is the first stage behind the whole vote group, and recording
-// it changes neither the gate's decisions nor Proposers.
+// it leaves Proposers as they were. A specialist is a voter: its repeat of
+// the sweep's bullet (allegation 4) is that defect's second vote, so the gate
+// now publishes it; nothing else is decided differently.
 func TestOriginStage_OverTheVoteGroup(t *testing.T) {
 	plain := gateFixture()
 	pl := newRcFinderLedger()
@@ -103,7 +105,14 @@ func TestOriginStage_OverTheVoteGroup(t *testing.T) {
 	want := map[int]string{1: rcFinderSecond, 2: rcFinderSecond, 3: rcFinderSecond, 4: rcStageSpecContracts, 5: "", 6: ""}
 	for i, a := range res.Allegations {
 		p := plain.Allegations[i]
-		if a.Status != p.Status || a.Reason != p.Reason || a.Votes != p.Votes || !reflect.DeepEqual(a.Proposers, p.Proposers) {
+		if !reflect.DeepEqual(a.Proposers, p.Proposers) {
+			t.Errorf("allegation %d proposers changed with specialists recorded: %q vs %q", a.ID, a.Proposers, p.Proposers)
+		}
+		if a.ID == 4 {
+			if p.Status != rcStatusRefuted || a.Status != rcStatusSupported || a.Votes != 2 || p.Votes != 1 {
+				t.Errorf("allegation 4: %s with %d votes, %s with %d without the specialist; want published on its second vote", a.Status, a.Votes, p.Status, p.Votes)
+			}
+		} else if a.Status != p.Status || a.Reason != p.Reason || a.Votes != p.Votes {
 			t.Errorf("allegation %d changed with specialists recorded: %+v vs %+v", a.ID, a, p)
 		}
 		if a.OriginStage != want[a.ID] {

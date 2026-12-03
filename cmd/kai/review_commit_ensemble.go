@@ -205,6 +205,20 @@ func rcAwaitSecondFinder(sf *rcSecondFinder) rcFinderResult {
 	return r
 }
 
+// rcLocateFinderResult sets the second finder's lines from its code lines and
+// takes the fields off its review (review_commit_locate.go), before it is
+// merged into the first finder's draft or stands in for it.
+func rcLocateFinderResult(r rcFinderResult, loc rcLocator, finder string) (rcFinderResult, rcLocated) {
+	if r.Raw == "" {
+		return r, nil
+	}
+	raw, located, recs := rcLocateDraft(r.Raw, loc, finder)
+	rcLogLocated(finder, recs)
+	r.Raw = raw
+	r.Issues = rcIssuesOf(raw)
+	return r, located
+}
+
 // rcWithSecondFinder merges the second finder's issues into the first
 // finder's draft. When the first ended without a usable review and the second
 // has one, the second's review stands in for it. trace records the repeats

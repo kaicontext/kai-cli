@@ -136,6 +136,13 @@
             "finding": "The result is wrong.",
             "id": 1,
             "issue": "calc/calc.go:5 — The changed line breaks the arithmetic.",
+            "location": {
+              "cited": 5,
+              "finder": "main",
+              "line": 5,
+              "match": "none",
+              "why": "no_code"
+            },
             "origin_stage": "main",
             "original": {
               "finding": "The changed line computes the wrong value.",
@@ -154,7 +161,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           },
           {
             "evidence": [
@@ -168,6 +181,13 @@
             "finding": "The result is wrong.",
             "id": 2,
             "issue": "calc/total.go:6 — The changed line breaks the arithmetic.",
+            "location": {
+              "cited": 6,
+              "finder": "main",
+              "line": 6,
+              "match": "none",
+              "why": "no_code"
+            },
             "origin_stage": "main",
             "original": {
               "finding": "The changed line computes the wrong value.",
@@ -186,7 +206,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           }
         ],
         "selection": {
@@ -564,6 +590,13 @@
             "finding": "The result is wrong.",
             "id": 1,
             "issue": "calc/calc.go:5 — The changed line breaks the arithmetic.",
+            "location": {
+              "cited": 5,
+              "finder": "main",
+              "line": 5,
+              "match": "none",
+              "why": "no_code"
+            },
             "origin_stage": "main",
             "original": {
               "finding": "The changed line computes the wrong value.",
@@ -582,7 +615,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           },
           {
             "evidence": [
@@ -596,6 +635,13 @@
             "finding": "The result is wrong.",
             "id": 2,
             "issue": "calc/total.go:6 — The changed line breaks the arithmetic.",
+            "location": {
+              "cited": 6,
+              "finder": "main",
+              "line": 6,
+              "match": "none",
+              "why": "no_code"
+            },
             "origin_stage": "main",
             "original": {
               "finding": "The changed line computes the wrong value.",
@@ -614,7 +660,13 @@
             "severity": "high",
             "status": "supported",
             "title": "Arithmetic is wrong",
-            "votes": 1
+            "voteGroup": 1,
+            "voters": [
+              "main",
+              "finder2",
+              "sweep"
+            ],
+            "votes": 3
           }
         ],
         "selection": {

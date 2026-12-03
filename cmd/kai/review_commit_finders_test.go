@@ -97,9 +97,11 @@ func TestFinderLedgerFollowsAnAlsoFold(t *testing.T) {
 	}
 }
 
-// Each allegation carries the finders of its whole vote group; the gate's
-// decisions do not change.
-func TestPublishGateWidensProposersAndDecidesAsBefore(t *testing.T) {
+// Each allegation carries the finders of its whole vote group, and its votes
+// count them: the chain 3→2→1 is two finders (allegation 3's wording is no
+// bullet's), so it has two votes where it had three allegations, and the
+// gate decides as it did.
+func TestPublishGateWidensProposersToTheVoteGroup(t *testing.T) {
 	plain := gateFixture()
 	rcPublishGate(plain, gateRepo(), true)
 
@@ -113,8 +115,11 @@ func TestPublishGateWidensProposersAndDecidesAsBefore(t *testing.T) {
 	}
 	rcPublishGate(res, gateRepo(), true)
 	for i, a := range res.Allegations {
-		if a.Status != plain.Allegations[i].Status || a.Reason != plain.Allegations[i].Reason || a.Votes != plain.Allegations[i].Votes {
+		if a.Status != plain.Allegations[i].Status || a.Reason != plain.Allegations[i].Reason {
 			t.Errorf("allegation %d decided differently with finders recorded: %+v vs %+v", a.ID, a, plain.Allegations[i])
+		}
+		if want := map[int]int{1: 2, 2: 2, 3: 2, 4: 1, 5: 1, 6: 1}[a.ID]; a.Votes != want {
+			t.Errorf("allegation %d votes = %d, want %d", a.ID, a.Votes, want)
 		}
 		want := map[int][]string{1: {rcFinderMain, rcFinderSweep2}, 2: {rcFinderMain, rcFinderSweep2}, 3: {rcFinderMain, rcFinderSweep2}, 4: {rcFinderSweep}}[a.ID]
 		if !reflect.DeepEqual(a.Proposers, want) {

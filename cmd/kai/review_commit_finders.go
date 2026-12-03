@@ -13,8 +13,9 @@ package main
 //
 // The ledger records, at each merge, which finders proposed each bullet, a
 // dropped repeat crediting the bullet it repeats. Each allegation then
-// carries the distinct finders behind it, over its vote group. This is a
-// record for measurement: the gate still decides on Votes.
+// carries the distinct finders behind it, over its vote group, and the
+// publish gate's votes count them: one point per finder, specialists
+// included (rcCountVotes).
 
 import (
 	"fmt"
@@ -40,9 +41,9 @@ type rcFinderLedger struct {
 	// at lists the keys proposed at each "path:line".
 	at map[string][]string
 	// side records the specialists' bullets, which are origins (an
-	// allegation's OriginStage, ordered by rcOriginRank) but not proposers:
-	// kept apart so a specialist bullet never changes which bullet a shared
-	// location resolves to in of.
+	// allegation's OriginStage, ordered by rcOriginRank) and voters but not
+	// Proposers: kept apart so a specialist bullet never changes which bullet
+	// a shared location resolves to in of.
 	side *rcFinderLedger
 }
 
@@ -336,7 +337,8 @@ func rcOriginSorted(set map[string]bool) []string {
 // rcRecordProposers sets each allegation's Proposers from the ledger: the
 // finders of its own bullet. rcCountVotes widens them to the vote group.
 // It also records the stages behind the bullet, specialists included, and
-// sets OriginStage from them; rcCountVotes widens both to the vote group.
+// sets OriginStage from them; rcCountVotes widens both to the vote group and
+// counts the votes from them.
 // Returns how many allegations the ledger knew.
 func rcRecordProposers(res *rcChallengeResult, l *rcFinderLedger) int {
 	if res == nil || l == nil {

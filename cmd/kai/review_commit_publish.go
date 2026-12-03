@@ -11,13 +11,24 @@ import (
 
 // The publish gate: a defect the check confirmed and the selection chose is
 // published only when it sits in the change and, when enough proposers ran,
-// when more than one proposal raised it.
+// when more than one finder raised it.
 //
 // Benchmark run 43 (2026-10-23): a published finding that no other proposal
 // repeated matched the answer key 15% of the time, below the ~25% at which
 // one more comment pays for itself; raised two or more times, 45–80%. A
 // finding whose every cited line sat more than 3 lines from the change hit
 // 12%. KAI_REVIEW_PUBLISH_GATE=0 turns the gate off.
+//
+// A defect's votes are one point for each finder that raised it — the main
+// finder, the second finder, the two sweeps and the specialists — over its
+// vote group (rcCountVotes). They used to be the allegations the check's
+// duplicates and the selection's repeats link together, which counts only
+// the repeats that reach the check as bullets of their own. Since finders
+// quote the line they mean (review_commit_locate.go), repeats land on the
+// same line and the merges fold them before the check, so that count fell
+// and fewer defects passed. The finder ledger (review_commit_finders.go)
+// follows every merge, so a repeat a merge folded still counts.
+// KAI_REVIEW_FINDER_VOTES=0 counts linked allegations again.
 
 // rcPublishRadius is how close to a changed line a published finding must be.
 const rcPublishRadius = 3
@@ -30,7 +41,7 @@ var rcDuplicateOfRe = regexp.MustCompile(`^Duplicate of issue \[?(\d+)`)
 var rcRepeatOfRe = regexp.MustCompile(`(?i)^(?:repeat of|covered by)\s*\[?(\d+)`)
 
 // rcPublishGate withholds published allegations that cite no line near the
-// change and, when corroborate is set, those only one proposal raised. A
+// change and, when corroborate is set, those with fewer than two votes. A
 // withheld one keeps its record with the selection step's prefix, so it reads
 // as "not published", not as refuted. A review that had a published defect
 // keeps at least one: the selection's first.
@@ -42,6 +53,7 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	ranged := repo != nil && len(repo.changed) > 0
 	first, firstReason := -1, ""
 	total, kept, single, outside, distinct := 0, 0, 0, 0, 0
+	voted, linked := 0, 0
 	for i := range res.Allegations {
 		a := &res.Allegations[i]
 		if a.Status != rcStatusSupported {
@@ -50,6 +62,12 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 		total++
 		if len(a.Proposers) >= 2 {
 			distinct++
+		}
+		if a.Votes >= 2 {
+			voted++
+		}
+		if a.VoteGroup >= 2 {
+			linked++
 		}
 		if first < 0 {
 			first, firstReason = i, a.Reason
@@ -92,6 +110,7 @@ func rcPublishGate(res *rcChallengeResult, repo *rcRepo, corroborate bool) {
 	}
 	fmt.Fprintf(os.Stderr, "  publish gate: kept %d of %d (single-proposal %d, outside change %d, fallback %v; corroboration %v; distinct finders >=2: %d of %d)\n",
 		kept, total, single, outside, fallback, corroborate, distinct, total)
+	fmt.Fprintf(os.Stderr, "  votes: %s — 2+ for %d of %d (by linked allegations: %d)\n", rcVoteCountName(), voted, total, linked)
 	if refilled > 0 {
 		fmt.Fprintf(os.Stderr, "  refill: %d defect(s) the cap had left out took the slots the gate freed\n", refilled)
 	}
@@ -172,6 +191,9 @@ func (g *rcGateRecord) why() string {
 	case rcGateRuleDistance:
 		return fmt.Sprintf("outside the change: no cited line is within %d lines of a changed line", rcPublishRadius)
 	case rcGateRuleSingleVote:
+		if rcFinderVotesOn() {
+			return "raised by one finder only"
+		}
 		return "raised by one proposal only"
 	}
 	return ""
@@ -230,8 +252,8 @@ func rcRefillFromCap(res *rcChallengeResult, repo *rcRepo, ranged, corroborate b
 	return back
 }
 
-// rcVoteBypassMinVotes is how many proposals must have raised a defect for it
-// to get past the cap.
+// rcVoteBypassMinVotes is how many votes (rcCountVotes) a defect needs to get
+// past the cap.
 const rcVoteBypassMinVotes = 3
 
 // rcVoteBypassOn reports whether the vote bypass is on. Same switches as the
@@ -253,11 +275,12 @@ func rcVoteBypassOn() bool {
 	return false
 }
 
-// rcVoteBypassCap publishes every defect the cap cut that three or more
-// proposals raised and that passes the same gate, with no slot limit. It runs
-// after the refill, so it takes what the cut set has left. Benchmark runs 51,
-// Gate A and 59: such defects matched a missed golden 54-75% of the time
-// (break-even ~27%) and never cost one. Returns how many it restored.
+// rcVoteBypassCap publishes every defect the cap cut that has three or more
+// votes and passes the same gate, with no slot limit. It runs after the
+// refill, so it takes what the cut set has left. Benchmark runs 51, Gate A and
+// 59, when votes counted linked allegations: such defects matched a missed
+// golden 54-75% of the time (break-even ~27%) and never cost one. Returns how
+// many it restored.
 func rcVoteBypassCap(res *rcChallengeResult, repo *rcRepo, ranged, corroborate bool) int {
 	back := 0
 	for i := range res.Allegations {
@@ -279,11 +302,31 @@ func rcVoteBypassCap(res *rcChallengeResult, repo *rcRepo, ranged, corroborate b
 	return back
 }
 
-// rcCountVotes sets each allegation's Votes: how many allegations the check's
-// duplicates and the selection's repeats link to it, itself included. It also
-// widens each allegation's Proposers to every finder behind its group
-// (review_commit_finders.go), and sets OriginStage from the stages behind
-// the group; the gate does not decide on either.
+// rcFinderVotesOn reports whether votes count finders (the default) rather
+// than linked allegations. KAI_REVIEW_FINDER_VOTES=0 turns it off.
+func rcFinderVotesOn() bool {
+	return strings.TrimSpace(os.Getenv("KAI_REVIEW_FINDER_VOTES")) != "0"
+}
+
+// rcVoteCountName names what votes count, for the log.
+func rcVoteCountName() string {
+	if rcFinderVotesOn() {
+		return "one per finder"
+	}
+	return "one per linked allegation"
+}
+
+// rcCountVotes sets each allegation's Votes, the score the gate decides on.
+// The check's duplicates and the selection's repeats link allegations into
+// vote groups. A group scores one point for each distinct finder behind it
+// (Voters: the four finders and the specialists, from the ledger in
+// review_commit_finders.go, which follows the merges), so a finder that
+// raised the defect twice scores once. A group no finder is known for scores
+// its allegations (VoteGroup), as every group did before; so does every
+// group with KAI_REVIEW_FINDER_VOTES=0.
+//
+// It also widens each allegation's Proposers to every finder behind its
+// group, and sets OriginStage from the stages behind the group.
 func rcCountVotes(res *rcChallengeResult) {
 	byID := map[int]int{}
 	parent := make([]int, len(res.Allegations))
@@ -314,27 +357,36 @@ func rcCountVotes(res *rcChallengeResult) {
 	members := map[int][]int{}
 	finders := map[int]map[string]bool{}
 	stages := map[int]map[string]bool{}
+	voters := map[int]map[string]bool{}
+	add := func(m map[int]map[string]bool, r int, names ...string) {
+		for _, n := range names {
+			if n == rcFinderUnknown {
+				continue
+			}
+			if m[r] == nil {
+				m[r] = map[string]bool{}
+			}
+			m[r][n] = true
+		}
+	}
 	for i, a := range res.Allegations {
 		r := find(i)
 		size[r]++
 		members[r] = append(members[r], a.ID)
-		for _, f := range a.Proposers {
-			if finders[r] == nil {
-				finders[r] = map[string]bool{}
-			}
-			finders[r][f] = true
-		}
-		for _, s := range a.stages {
-			if stages[r] == nil {
-				stages[r] = map[string]bool{}
-			}
-			stages[r][s] = true
-		}
+		add(finders, r, a.Proposers...)
+		add(stages, r, a.stages...)
+		add(voters, r, rcOwnVoters(a)...)
 	}
+	perFinder := rcFinderVotesOn()
 	for i := range res.Allegations {
 		r := find(i)
 		a := &res.Allegations[i]
+		a.VoteGroup = size[r]
+		a.Voters = rcOriginSorted(voters[r])
 		a.Votes = size[r]
+		if perFinder && len(a.Voters) > 0 {
+			a.Votes = len(a.Voters)
+		}
 		a.record.voteGroup = members[r]
 		a.Proposers = rcSortedFinders(finders[r])
 		a.stages = rcOriginSorted(stages[r])
@@ -343,6 +395,19 @@ func rcCountVotes(res *rcChallengeResult) {
 			a.OriginStage = a.stages[0]
 		}
 	}
+}
+
+// rcOwnVoters is every finder and specialist known to have raised a's own
+// bullet: its stages and Proposers as rcRecordProposers set them, and, on a
+// saved record a replay reads (review_replay.go), the Voters and OriginStage
+// it was saved with.
+func rcOwnVoters(a rcAllegationResult) []string {
+	own := append(append([]string(nil), a.stages...), a.Proposers...)
+	own = append(own, a.Voters...)
+	if a.OriginStage != "" {
+		own = append(own, a.OriginStage)
+	}
+	return own
 }
 
 // rcChangeDistance is how far a cited location is from the change.
