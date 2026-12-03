@@ -149,6 +149,7 @@
               "sweep"
             ],
             "rank": "publish",
+            "rankPos": 1,
             "reason": "The changed line shows it.",
             "remedy": "Restore the original line.",
             "severity": "high",
@@ -181,6 +182,7 @@
               "sweep"
             ],
             "rank": "publish",
+            "rankPos": 2,
             "reason": "The changed line shows it.",
             "remedy": "Restore the original line.",
             "severity": "high",
@@ -577,6 +579,7 @@
               "sweep"
             ],
             "rank": "publish",
+            "rankPos": 1,
             "reason": "The changed line shows it.",
             "remedy": "Restore the original line.",
             "severity": "high",
@@ -609,6 +612,7 @@
               "sweep"
             ],
             "rank": "publish",
+            "rankPos": 2,
             "reason": "The changed line shows it.",
             "remedy": "Restore the original line.",
             "severity": "high",
