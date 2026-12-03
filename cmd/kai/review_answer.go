@@ -38,7 +38,7 @@ import (
 )
 
 const (
-	// rcStageAnswer labels the answer's model calls in the run's cost report.
+	// rcStageAnswer labels the answer's model calls for server-side billing.
 	rcStageAnswer = "answer"
 
 	// rcAnswerMaxLookups bounds how much of the repository one answer reads.
@@ -176,19 +176,20 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 
 	lookupTools := []tools.ToolInfo{rcRepoViewToolInfo(), rcRepoGrepToolInfo()}
 	msgs := []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: prompt}}}}
-	effort := rcStageEffort(rcStageFactcheck)
+	effort := rcStageEffort(rcStageAnswer)
 	lookups := 0
 	for turn := 0; turn < rcAnswerMaxTurns; turn++ {
 		available := lookupTools
 		if lookups >= rcAnswerMaxLookups {
 			available = nil
 		}
-		resp, err := rcSend(ctx, prov, provider.Request{Model: model, System: rcAnswerSystem, Messages: msgs, Tools: available, MaxTokens: rcTokensFor(rcAnswerMaxTokens, effort), ReasoningEffort: effort})
+		maxTokens := rcTokensFor(rcAnswerMaxTokens, effort)
+		resp, answered, err := rcSendAnswer(ctx, prov, provider.Request{Model: model, System: rcAnswerSystem, Messages: msgs, Tools: available, MaxTokens: maxTokens, ReasoningEffort: effort})
 		if err != nil {
 			return nil, fmt.Errorf("answer call: %w", err)
 		}
 		if resp.FinishReason == message.FinishReasonMaxTokens {
-			return nil, fmt.Errorf("the answer was cut off at its %d-token output limit", rcAnswerMaxTokens)
+			return nil, fmt.Errorf("the answer was cut off at its %d-token output limit", maxTokens)
 		}
 		var results []message.ContentPart
 		for _, part := range resp.Parts {
@@ -214,11 +215,35 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 			if answer == "" {
 				return nil, errors.New("the model answered nothing")
 			}
-			return &rcAnswerOutput{Answer: answer, Stance: stance, Model: model, Lookups: lookups}, nil
+			return &rcAnswerOutput{Answer: answer, Stance: stance, Model: answered, Lookups: lookups}, nil
 		}
 		msgs = append(msgs, message.Message{Role: message.RoleAssistant, Parts: resp.Parts}, message.Message{Role: message.RoleUser, Parts: results})
 	}
 	return nil, fmt.Errorf("no answer after %d turns", rcAnswerMaxTurns)
+}
+
+// rcSendAnswer returns the model that answered, including a set backup. This
+// command does not start a review run, so it records no run report; rcSendOnSet
+// still owns the same retry and fallback policy as the review stages.
+func rcSendAnswer(ctx context.Context, prov provider.Provider, req provider.Request) (provider.Response, string, error) {
+	return rcSendOnSet(ctx, prov, req, rcStageOf(ctx))
+}
+
+func rcAnswerBaseCommit(base string) (string, error) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", nil
+	}
+	// git diff treats revisions beginning with '-' as options. Resolve only
+	// after rejecting that form, then pass the resulting hash to rcNewRepo.
+	if strings.HasPrefix(base, "-") {
+		return "", fmt.Errorf("base %q is not a commit", base)
+	}
+	out, err := exec.Command("git", "rev-parse", "--verify", "--quiet", "--end-of-options", base+"^{commit}").Output()
+	if err != nil {
+		return "", fmt.Errorf("base commit %q is not in this repository", base)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // rcAnswerModel is the model that answers: the one named, else the loaded
@@ -267,7 +292,11 @@ func runReviewAnswer(cmd *cobra.Command, _ []string) error {
 	if strings.TrimSpace(input.Question) == "" || strings.TrimSpace(input.Finding) == "" {
 		return fmt.Errorf("%s needs a question and a finding", answerInputPath)
 	}
-	headOut, err := exec.Command("git", "rev-parse", "--verify", "--quiet", strings.TrimSpace(input.Head)+"^{commit}").Output()
+	var headOut []byte
+	if strings.HasPrefix(strings.TrimSpace(input.Head), "-") {
+		return fmt.Errorf("commit %q is not in this repository: run inside a clone that has it", input.Head)
+	}
+	headOut, err = exec.Command("git", "rev-parse", "--verify", "--quiet", "--end-of-options", strings.TrimSpace(input.Head)+"^{commit}").Output()
 	if err != nil || strings.TrimSpace(input.Head) == "" {
 		return fmt.Errorf("commit %q is not in this repository: run inside a clone that has it", input.Head)
 	}
@@ -291,7 +320,11 @@ func runReviewAnswer(cmd *cobra.Command, _ []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	repo := rcNewRepo(strings.TrimSpace(input.Base), hash, hash)
+	baseHash, err := rcAnswerBaseCommit(input.Base)
+	if err != nil {
+		return err
+	}
+	repo := rcNewRepo(baseHash, hash, hash)
 	output, err := rcAnswerFinding(ctx, prov, rcAnswerModel(answerModel, reviewModel), repo, input)
 	if err != nil {
 		return err

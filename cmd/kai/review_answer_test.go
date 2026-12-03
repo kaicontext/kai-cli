@@ -87,6 +87,48 @@ func TestReviewAnswerReadsTheCommitThenAnswers(t *testing.T) {
 	}
 }
 
+func TestReviewAnswerUsesConfiguredEffortAndReportsTheFallbackModel(t *testing.T) {
+	hash := answerTestRepo(t)
+	t.Setenv("KAI_REVIEW_REASONING_EFFORT", "low")
+	t.Setenv("KAI_REVIEW_FALLBACK_MODELS", "backup-model")
+	var requests []provider.Request
+	prov := rcChallengeProvider{send: func(_ context.Context, req provider.Request) (provider.Response, error) {
+		requests = append(requests, req)
+		if req.Model == "primary-model" {
+			return provider.Response{}, nil // empty twice, then use the set backup
+		}
+		return answerText("It holds.\nSTANCE: stands"), nil
+	}}
+	output, err := rcAnswerFinding(context.Background(), prov, "primary-model", rcNewRepo("", hash, hash), rcAnswerInput{
+		Question: "why?", Finding: "f", Head: hash,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Model != "backup-model" {
+		t.Fatalf("model = %q, want the model that answered", output.Model)
+	}
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want two primary attempts and one backup", len(requests))
+	}
+	for _, req := range requests {
+		if req.ReasoningEffort != "low" || req.MaxTokens != rcReasoningMinTokens {
+			t.Errorf("request effort/limit = %q/%d, want low/%d", req.ReasoningEffort, req.MaxTokens, rcReasoningMinTokens)
+		}
+	}
+}
+
+func TestReviewAnswerBaseMustBeACommit(t *testing.T) {
+	hash := answerTestRepo(t)
+	got, err := rcAnswerBaseCommit(hash)
+	if err != nil || got != hash {
+		t.Fatalf("valid base = %q, %v; want %q", got, err, hash)
+	}
+	if _, err := rcAnswerBaseCommit("--output=/tmp/kai-review-answer-test"); err == nil {
+		t.Fatal("option-like base was accepted")
+	}
+}
+
 func TestReviewAnswerStopsLookupsAtTheLimit(t *testing.T) {
 	hash := answerTestRepo(t)
 	calls := 0
