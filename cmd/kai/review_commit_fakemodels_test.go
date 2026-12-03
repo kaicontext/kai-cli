@@ -553,6 +553,11 @@ func rcFakeReviewEnv(t *testing.T, f *rcFakeModelServer, model string, profile m
 		"KAI_PRIOR_REVIEW", "KAI_REVIEW_FETCH_PRIOR", "KAI_REVIEW_RESCOPE", "KAI_REVIEW_RULES"} {
 		t.Setenv(k, "")
 	}
+	// The pull request description is opt-in (rcDescriptionEnabled). These
+	// reviews run with it on, as before it was, so the parity recording and
+	// the fault matrix still cover its call; a test of the default sets it
+	// back to "".
+	t.Setenv("KAI_REVIEW_DESCRIPTION", "on")
 	if profile != nil {
 		stages := map[string]any{}
 		for st, m := range profile {

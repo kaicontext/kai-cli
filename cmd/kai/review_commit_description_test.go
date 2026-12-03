@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +102,77 @@ func TestDescriptionCutOffByTheTokenLimitIsLeftOut(t *testing.T) {
 	}}
 	if d := rcStartDescription(context.Background(), p, "m", "x", "y")(time.Second); d != "" {
 		t.Errorf("a truncated description was kept: %q", d)
+	}
+}
+
+// The description is opt-in: with nothing turning it on the review never asks
+// for one (no call, no cost), the bundle has none, and nothing is noted as a
+// failed description. KAI_REVIEW_DESCRIPTION=on asks for it, and the rules
+// file's setting beats that and rides the bundle as description_setting.
+func TestDescriptionIsOptIn(t *testing.T) {
+	type bundle struct {
+		Description        *string   `json:"description"`
+		DescriptionSetting *string   `json:"description_setting"`
+		PartialReasons     *[]string `json:"partialReasons"`
+	}
+	for _, tc := range []struct {
+		name, env, file string
+		wantCall        bool
+		wantSetting     string
+	}{
+		{name: "default off", wantCall: false},
+		{name: "env off", env: "off", wantCall: false},
+		{name: "env on", env: "on", wantCall: true},
+		{name: "file off beats env on", env: "on", file: "description: off\n", wantCall: false, wantSetting: "off"},
+		{name: "file on beats env off", env: "off", file: "description: true\n", wantCall: true, wantSetting: "on"},
+		{name: "file on, no env", file: "description: on\n", wantCall: true, wantSetting: "on"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRcFakeModelServer(t, rcFakeScenario{Main: "review"})
+			f.root = rcFakeRepo(t)
+			rcFakeReviewEnv(t, f, "z-ai/glm-5.2", nil)
+			t.Setenv("KAI_REVIEW_DESCRIPTION", tc.env)
+			t.Setenv("KAI_REVIEW_PARTIAL", "record")
+			if tc.file != "" {
+				p := filepath.Join(t.TempDir(), "rules.yaml")
+				if err := os.WriteFile(p, []byte(tc.file), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("KAI_REVIEW_RULES", p)
+			}
+			t.Cleanup(func() { rcActiveRules = nil })
+			out, err := rcFakeRunReview(t)
+			if err != nil {
+				t.Fatalf("review: %v\n%s", err, out)
+			}
+			called := false
+			for _, c := range f.Calls() {
+				called = called || c.Step == rcFakeDescription
+			}
+			if called != tc.wantCall {
+				t.Errorf("description call made = %v, want %v", called, tc.wantCall)
+			}
+			var b bundle
+			if err := json.Unmarshal([]byte(out), &b); err != nil {
+				t.Fatalf("bundle: %v\n%s", err, out)
+			}
+			if tc.wantCall != (b.Description != nil && *b.Description != "") {
+				t.Errorf("bundle description = %v, want present = %v", b.Description, tc.wantCall)
+			}
+			got := ""
+			if b.DescriptionSetting != nil {
+				got = *b.DescriptionSetting
+			}
+			if got != tc.wantSetting || (tc.wantSetting == "" && b.DescriptionSetting != nil) {
+				t.Errorf("description_setting = %v, want %q (omitted when empty)", b.DescriptionSetting, tc.wantSetting)
+			}
+			if b.PartialReasons != nil {
+				for _, r := range *b.PartialReasons {
+					if r == rcPartialDescriptionFailed {
+						t.Errorf("partial reasons name %s: %v", r, *b.PartialReasons)
+					}
+				}
+			}
+		})
 	}
 }

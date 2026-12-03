@@ -548,12 +548,17 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	rcRunStart(risk, runProfile, rcRunStageModels(stageModels, reviewCommitFormat == "json"))
 
 	// The pull request description a person would write, asked for beside the
-	// review (review_commit_description.go); only a bundle carries it.
+	// review (review_commit_description.go); only a bundle carries it, and
+	// only when the repository or org turned it on (rcDescriptionEnabled).
+	// Off, the call is never made: no cost, no time, and no
+	// description_failed note for a description nobody asked for.
 	var collectDescription func(time.Duration) string
 	// Not on a local review: it is a call the person paying did not ask for,
 	// and there is no pull request yet to describe.
-	if reviewCommitFormat == "json" && !reviewCommitLocal {
+	if reviewCommitFormat == "json" && !reviewCommitLocal && rcDescriptionEnabled(rcActiveDescriptionSetting(), os.Getenv("KAI_REVIEW_DESCRIPTION")) {
 		collectDescription = rcStartDescription(ctx, prov, rcStageModel(rcStageIntent, model), authorContext, diff)
+	} else if reviewCommitFormat == "json" && !reviewCommitLocal {
+		fmt.Fprintf(os.Stderr, "  description: off (turn on with description: on in %s, or the repository's setting)\n", rcRulesPath)
 	}
 
 	mode := "review-commit --deep"
@@ -809,12 +814,17 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			Earlier []rcEarlierStatus `json:"earlier,omitempty"`
 			// Description is the pull request description a person would
 			// write: what the change does, not what the review thinks of it.
-			// kai-server puts it in the PR's "Kai context" section.
+			// kai-server puts it in the PR's "Kai context" section. Present
+			// only when the description is turned on and was written.
 			Description string `json:"description,omitempty"`
 			// Detail is the repository's chosen review detail level from
 			// .kai-review.yaml (score, short or full); kai-server prefers it
 			// to the Atlas setting. Omitted when the file sets none.
 			Detail string `json:"detail,omitempty"`
+			// DescriptionSetting is .kai-review.yaml's description setting,
+			// "on" or "off"; kai-server prefers it to the Atlas setting, as
+			// with Detail. Omitted when the file sets none.
+			DescriptionSetting string `json:"description_setting,omitempty"`
 			// Run is what the review really ran on: the kai version and
 			// run source, the depth and model set the server chose, the risk
 			// level and its reasons, the profile's hash, each stage's
@@ -834,7 +844,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// it was allowed, what it spent and what it compared against
 			// (review_local.go).
 			Local *rcLocalReport `json:"local,omitempty"`
-		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), run, partial, partialReasons, rcLocalRun.report()}, "", "  ")
+		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), rcActiveDescriptionSetting(), run, partial, partialReasons, rcLocalRun.report()}, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshaling finding: %w", err)
 		}

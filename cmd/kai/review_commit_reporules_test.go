@@ -263,3 +263,88 @@ func TestParseRulesDetail(t *testing.T) {
 		t.Errorf("no detail line: %+v %v, want detail unset", r, err)
 	}
 }
+
+func TestParseRulesDescription(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{
+		{"description: on\n", "on"},
+		{"description: off\n", "off"},
+		{"description: ON\n", "on"},
+		{"description: Off\n", "off"},
+		{"description: true\n", "on"},
+		{"description: false\n", "off"},
+		{"description: True\n", "on"},
+		{"description: FALSE\n", "off"},
+		{"description: \"on\"\n", "on"},
+		{"description: yes\n", "on"},
+		{"description: no\n", "off"},
+		{"description: YES\n", "on"},
+		{"description: No\n", "off"},
+		{"instructions: hi\n", ""},
+		{"description:\n", ""},
+	} {
+		r, err := rcParseRules([]byte(tc.yaml), "test")
+		if err != nil {
+			t.Errorf("%q: %v", tc.yaml, err)
+			continue
+		}
+		if r.Description != tc.want {
+			t.Errorf("%q: description = %q, want %q", tc.yaml, r.Description, tc.want)
+		}
+	}
+	// An invalid value is handled as an invalid detail is: the file is an
+	// error naming the key, and the review runs without it.
+	for _, bad := range []string{"description: y\n", "description: 1\n", "description: maybe\n", "description: enabled\n"} {
+		if _, err := rcParseRules([]byte(bad), "test"); err == nil || !strings.Contains(err.Error(), "description") {
+			t.Errorf("%q: err = %v, want an error naming description", bad, err)
+		}
+	}
+	r, _ := rcParseRules([]byte("description: off\n"), "test")
+	rcActiveRules = r
+	line, setting := rcDescribeRules(), rcActiveDescriptionSetting()
+	rcActiveRules = nil
+	if !strings.Contains(line, "description off") {
+		t.Errorf("log line = %q, want it to name the description setting", line)
+	}
+	if setting != "off" || rcActiveDescriptionSetting() != "" {
+		t.Errorf("active setting = %q with rules, %q without", setting, rcActiveDescriptionSetting())
+	}
+}
+
+func TestLoadRulesWithBadDescriptionReviewsWithoutThem(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(p, []byte("detail: short\ndescription: sometimes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAI_REVIEW_RULES", p)
+	defer func() { rcActiveRules = nil }()
+	warn := rcLoadRulesFor("")
+	if !strings.Contains(warn, "description") || !strings.Contains(warn, "reviewing without them") {
+		t.Errorf("warning = %q", warn)
+	}
+	if rcActiveRules != nil || rcActiveDescriptionSetting() != "" {
+		t.Errorf("a broken file was used: %+v", rcActiveRules)
+	}
+}
+
+func TestDescriptionEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		file, env string
+		want      bool
+	}{
+		{"", "", false},
+		{"", "off", false},
+		{"", "on", true},
+		{"", " on\n", true},
+		{"", "ON", false},
+		{"", "true", false},
+		{"", "garbage", false},
+		{"on", "", true},
+		{"on", "off", true},
+		{"off", "on", false},
+		{"off", "", false},
+	} {
+		if got := rcDescriptionEnabled(tc.file, tc.env); got != tc.want {
+			t.Errorf("file %q env %q: enabled = %v, want %v", tc.file, tc.env, got, tc.want)
+		}
+	}
+}

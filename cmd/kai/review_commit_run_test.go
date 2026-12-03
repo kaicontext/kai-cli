@@ -94,6 +94,9 @@ func TestReviewRunReport_ReviewAgainstFakeModelServer(t *testing.T) {
 	t.Setenv("KAI_REVIEW_PROFILE_SMALL", "")
 	t.Setenv("GITHUB_REPOSITORY_FULLNAME", "")
 	t.Setenv(provider.RunSourceEnv, "benchmark")
+	// The description is opt-in; on, its stage is reported below.
+	t.Setenv("KAI_REVIEW_DESCRIPTION", "on")
+	t.Setenv("KAI_REVIEW_RULES", "")
 	oldKaiDir, oldFormat := kaiDir, reviewCommitFormat
 	kaiDir, reviewCommitFormat = t.TempDir(), "json"
 	t.Cleanup(func() { kaiDir, reviewCommitFormat = oldKaiDir, oldFormat })
