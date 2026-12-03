@@ -253,6 +253,11 @@ jobs:
           # update is available from a version that is not running.
           build-args: |
             KAI_VERSION=${{ steps.refs.outputs.kai_version }}
+          # Lets the kai build fetch the RELEASED kai-core module instead of
+          # compiling ../kai-core, which is what keeps parse reuse on in the
+          # image (see the Dockerfile). Mounted for that one step, in no layer.
+          secrets: |
+            gh_token=${{ steps.token.outputs.token }}
           tags: |
             ${{ env.IMAGE }}:cli-${{ steps.refs.outputs.kai_cli_sha }}
             ${{ env.IMAGE }}:run-${{ github.run_number }}
