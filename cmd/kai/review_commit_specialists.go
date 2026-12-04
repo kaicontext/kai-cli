@@ -215,8 +215,8 @@ func rcWithSpecialists(raw string, issues []string, by map[string][]string, find
 	}
 	before := len(rcIssuesOf(raw))
 	merged, matched := rcDraftWithSweepMatched(raw, issues)
-	// Specialists are origins, not proposers: their own ledger, so
-	// Proposers stays the four finders (review_commit_finders.go).
+	// Specialists are origins and voters, not Proposers: their own ledger,
+	// so Proposers stays the four finders (review_commit_finders.go).
 	finders.specialists().merged(issues, matched, by, rcFinderUnknown)
 	fmt.Fprintf(os.Stderr, "  specialists: %d added to the draft's %d\n", len(rcIssuesOf(merged))-before, before)
 	return merged

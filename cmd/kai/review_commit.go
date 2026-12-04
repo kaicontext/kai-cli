@@ -1520,7 +1520,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// worth publishing (review_commit_ensemble.go).
 		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res)
 		// Then only what is in the change and, when both sweeps read the
-		// diff, what more than one proposal raised (review_commit_publish.go).
+		// diff, what more than one finder raised (review_commit_publish.go).
 		rcRecordProposers(res, finders)
 		rcRecordLocations(res, located)
 		rcRecordSeverity(res, earlier)
