@@ -266,7 +266,7 @@ func TestSpecialistDeadlineKeepsFinishedOnes(t *testing.T) {
 	for mode, wantKept := range map[string]int{"": 0, "record": 1} {
 		t.Setenv("KAI_REVIEW_PARTIAL", mode)
 		rcRunStart(rcRisk{}, rcProfileNone, nil)
-		kept, by := rcAwaitSpecialists(runs())
+		kept, by, _ := rcAwaitSpecialists(runs(), nil)
 		if len(kept) != wantKept {
 			t.Errorf("KAI_REVIEW_PARTIAL=%q: kept %v, want %d", mode, kept, wantKept)
 		}

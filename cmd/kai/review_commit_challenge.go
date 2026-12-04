@@ -245,6 +245,10 @@ type rcAllegationResult struct {
 	// or quick_draft on the fast pass. Omitted when no stage is known. A
 	// stage name only, for measuring which stages find what gets fixed.
 	OriginStage string `json:"origin_stage,omitempty"`
+	// Location is how the finding's line was set from the code line its
+	// finder quoted (review_commit_locate.go): the model's line, the line
+	// kept, and how the code was matched. Recorded only.
+	Location *rcLocRecord `json:"location,omitempty"`
 	// Original is the check's wording of a finding the one-claim rewrite
 	// replaced (rcApplyOneClaim, review_commit_humanize.go).
 	Original *rcOriginalWording `json:"original,omitempty"`

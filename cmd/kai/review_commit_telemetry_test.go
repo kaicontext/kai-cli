@@ -31,10 +31,10 @@ func rcSpecialistDone(stage string, issues ...string) rcSpecialistRun {
 func TestOriginStage_SpecialistsAreOriginsNotProposers(t *testing.T) {
 	const repeat = "a.go:10 — dereferences the session user after expiry without a nil check | trigger: an expired session | evidence: a.go:10 | consequence: a panic"
 	const own = "c.go:4 — the retry loop never stops | trigger: a server that always fails | evidence: c.go:4 | consequence: a hung job"
-	issues, by := rcAwaitSpecialists([]rcSpecialistRun{
+	issues, by, _ := rcAwaitSpecialists([]rcSpecialistRun{
 		rcSpecialistDone(rcStageSpecLogic, repeat, own),
 		rcSpecialistDone(rcStageSpecSecurity, repeat, "d.go:1 — no trigger or evidence: dropped by the contract"),
-	})
+	}, nil)
 	if len(issues) != 3 {
 		t.Fatalf("issues = %q, want the three contract bullets", issues)
 	}
