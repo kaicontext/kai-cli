@@ -55,6 +55,8 @@ const (
 	rcFakeGroup       = "group"
 	rcFakeHumanize    = "humanize"
 	rcFakeSummary     = "summary"
+	rcFakeTestFinder  = "testfinder"
+	rcFakeTestCheck   = "testcheck"
 	rcFakeUnknown     = "unknown"
 )
 
@@ -91,6 +93,10 @@ type rcFakeScenario struct {
 	Conclusion string
 	// Sweep answers a sweep chunk: "bug" (the default) or "none".
 	Sweep string
+	// TestFinder and TestCheck are the test lane's agents' whole answers;
+	// empty is rcFakeTestFinderAnswer and rcFakeTestCheckAnswer.
+	TestFinder string
+	TestCheck  string
 	// Fault decides each request's fault; nil is none.
 	Fault func(step, model string, rng *rand.Rand) string
 	// Summarise reports nearly full context windows on agent turns, so the
@@ -203,6 +209,10 @@ func (f *rcFakeModelServer) classify(req *rcFakeRequest) string {
 		return rcFakeGroup
 	case strings.Contains(system, rcFakePrefix(rcHumanizeSystem)):
 		return rcFakeHumanize
+	case strings.Contains(system, rcFakePrefix(rcTestFinderSystem)):
+		return rcFakeTestFinder
+	case strings.Contains(system, rcFakePrefix(rcTestCheckSystem)):
+		return rcFakeTestCheck
 	case strings.Contains(system, rcFakePrefix(rcReviewSystem)) && len(req.Tools) > 0:
 		return rcFakeAgent
 	case strings.Contains(system, rcFakePrefix(rcReviewSystem)):
@@ -309,6 +319,16 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		}
 		b, _ := json.Marshal(map[string]any{"findings": found})
 		return string(b), nil
+	case rcFakeTestFinder:
+		if f.scenario.TestFinder != "" {
+			return f.scenario.TestFinder, nil
+		}
+		return rcFakeTestFinderAnswer, nil
+	case rcFakeTestCheck:
+		if f.scenario.TestCheck != "" {
+			return f.scenario.TestCheck, nil
+		}
+		return rcFakeTestCheckAnswer, nil
 	case rcFakeAgent:
 		files := []string{rcFakeBugFile, "calc/total.go"}
 		behaviour := f.scenario.Main
