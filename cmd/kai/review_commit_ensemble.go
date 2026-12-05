@@ -206,8 +206,9 @@ func rcAwaitSecondFinder(sf *rcSecondFinder) rcFinderResult {
 
 // rcWithSecondFinder merges the second finder's issues into the first
 // finder's draft. When the first ended without a usable review and the second
-// has one, the second's review stands in for it.
-func rcWithSecondFinder(raw string, r rcFinderResult, finders *rcFinderLedger) string {
+// has one, the second's review stands in for it. trace records the repeats
+// the merge drops (nil records nothing).
+func rcWithSecondFinder(raw string, r rcFinderResult, finders *rcFinderLedger, trace *rcTrace) string {
 	switch {
 	case !rcUsableCoda(raw) && r.Raw != "":
 		fmt.Fprintf(os.Stderr, "  the main finder ended without a review; the second finder's review stands in\n")
@@ -218,6 +219,7 @@ func rcWithSecondFinder(raw string, r rcFinderResult, finders *rcFinderLedger) s
 		before := len(rcIssuesOf(raw))
 		merged, matched := rcDraftWithSweepMatched(raw, r.Issues)
 		finders.merged(r.Issues, matched, nil, rcFinderSecond)
+		trace.draftMerge(rcMergeStepFinder2, raw, r.Issues, nil, matched, nil, rcFinderSecond)
 		fmt.Fprintf(os.Stderr, "  second finder: %d added to the main finder's %d\n", len(rcIssuesOf(merged))-before, before)
 		return merged
 	}
