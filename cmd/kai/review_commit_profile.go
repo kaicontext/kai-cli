@@ -61,6 +61,9 @@ var rcProfileStages = []string{
 	rcStageIntent, rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion,
 	rcStageFinder2, rcStageSweep2, rcStageRank, rcStageHumanize,
 	rcStageSpecLogic, rcStageSpecSecurity, rcStageSpecContracts,
+	// The test-review lane (review_commit_testlane.go): its finder and its
+	// own check.
+	rcStageSpecTests, rcStageTestCheck,
 }
 
 // rcProfilePath is where the harness commits the profile, on the base branch.
@@ -370,7 +373,7 @@ func rcStageEffort(stage string) string {
 	switch stage {
 	case rcStageQuickDraft, rcStageQuickFactcheck:
 		return ""
-	case rcStageFinder2, rcStageSweep2, rcStageRank, rcStageHumanize, rcStageSpecLogic, rcStageSpecSecurity, rcStageSpecContracts:
+	case rcStageFinder2, rcStageSweep2, rcStageRank, rcStageHumanize, rcStageSpecLogic, rcStageSpecSecurity, rcStageSpecContracts, rcStageSpecTests:
 		return rcEnsembleEffort(stage)
 	}
 	return rcReasoningEffort()

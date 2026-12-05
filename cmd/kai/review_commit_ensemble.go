@@ -54,6 +54,10 @@ var rcEnsembleDefaults = map[string]struct{ modelEnv, model, effortEnv, effort s
 	rcStageSpecLogic:     {"KAI_SPEC_LOGIC_MODEL", "off", "KAI_SPEC_LOGIC_EFFORT", ""},
 	rcStageSpecSecurity:  {"KAI_SPEC_SECURITY_MODEL", "off", "KAI_SPEC_SECURITY_EFFORT", ""},
 	rcStageSpecContracts: {"KAI_SPEC_CONTRACTS_MODEL", "off", "KAI_SPEC_CONTRACTS_EFFORT", ""},
+	// The test-review finder (review_commit_testlane.go): off unless a
+	// profile or environment names a model, and run only when the
+	// repository's rules list the tests pack.
+	rcStageSpecTests: {"KAI_SPEC_TESTS_MODEL", "off", "KAI_SPEC_TESTS_EFFORT", ""},
 }
 
 // rcEnsembleModel is an ensemble stage's model: the profile's, else its
