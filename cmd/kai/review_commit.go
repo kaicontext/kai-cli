@@ -913,33 +913,14 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Text mode: the review itself is the output. Fall back to the parsed
-	// fields only when the model skipped the prose (legacy strict-block runs).
-	if prose != "" {
-		fmt.Println(prose)
-		if testSection := rcTestSectionOf(inc); testSection != "" {
-			fmt.Printf("\n%s", testSection)
-		}
-		if note != "" {
-			fmt.Printf("\nBottom line: %s\n", note)
-		}
-		if incomplete {
-			return rcErrIncompleteReview
-		}
-		return nil
-	}
-	if note != "" {
-		fmt.Println(note)
-	}
-	if len(risks) == 0 {
-		fmt.Println("No concerns — looks good.")
-	} else {
-		fmt.Printf("\n%d concern(s):\n", len(risks))
-		for _, r := range risks {
-			fmt.Printf("  • %s\n", r)
-		}
-	}
-	fmt.Printf("\nIntent match: %s\n", f.Intent.Match)
+	// Text mode: the review itself is the output.
+	rcWriteTextReview(os.Stdout, rcTextReview{
+		Prose:       prose,
+		Note:        note,
+		Risks:       risks,
+		IntentMatch: string(f.Intent.Match),
+		TestSection: rcTestSectionOf(inc),
+	})
 	if incomplete {
 		return rcErrIncompleteReview
 	}
