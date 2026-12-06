@@ -225,6 +225,27 @@ func rcTestAnswerTail(text string, limit int) string {
 	return "…" + string(characters[len(characters)-limit+1:])
 }
 
+// rcTestFinderBlockText is the text of the finder's answer block: what
+// follows the last marker that has a FINDINGS list after it. Models often
+// close the block with the marker as well as opening it with one (3 of 9 runs
+// on the lane's trial commits), and reading from the last marker then read an
+// empty block as "nothing found". With no FINDINGS list anywhere it is what
+// follows the last marker; ok is false when there is no marker.
+func rcTestFinderBlockText(text string) (blockText string, ok bool) {
+	parts := strings.Split(text, rcTestFinderMarker)
+	if len(parts) < 2 {
+		return "", false
+	}
+	for i := len(parts) - 1; i >= 1; i-- {
+		for _, line := range strings.Split(parts[i], "\n") {
+			if head := rcTestSectionHead.FindStringSubmatch(strings.TrimSpace(line)); head != nil && strings.EqualFold(head[1], "FINDINGS") {
+				return parts[i], true
+			}
+		}
+	}
+	return parts[len(parts)-1], true
+}
+
 // rcParseTestFinderOutput reads the finder's answer: its claims, and its
 // FINDINGS bullets as written. The brief asks for a FINDINGS list always
 // ("FINDINGS: none" when there is nothing), so a block without one, or one
@@ -233,13 +254,14 @@ func rcTestAnswerTail(text string, limit int) string {
 // finder answer with no claims and no findings on a commit where two other
 // runs listed six claims, and nothing in the record said which it was.
 func rcParseTestFinderOutput(text string) rcTestFinderAnswer {
-	markerAt := strings.LastIndex(text, rcTestFinderMarker)
-	if markerAt < 0 {
-		return rcTestFinderAnswer{problem: "the finder ended without an answer", block: rcTestAnswerTail(text, rcTestFinderAnswerLimit)}
+	answer := rcTestFinderAnswer{block: rcTestAnswerTail(text, rcTestFinderAnswerLimit)}
+	blockText, hasBlock := rcTestFinderBlockText(text)
+	if !hasBlock {
+		answer.problem = "the finder ended without an answer"
+		return answer
 	}
-	answer := rcTestFinderAnswer{block: rcClip(strings.TrimSpace(text[markerAt:]), rcTestFinderAnswerLimit)}
 	section, sawFindings, unreadFindingLines := "", false, 0
-	for _, line := range strings.Split(text[markerAt+len(rcTestFinderMarker):], "\n") {
+	for _, line := range strings.Split(blockText, "\n") {
 		line = strings.TrimSpace(line)
 		if head := rcTestSectionHead.FindStringSubmatch(line); head != nil {
 			section = strings.ToUpper(head[1])

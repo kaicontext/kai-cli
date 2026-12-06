@@ -91,6 +91,21 @@ func TestAnAnswerBlockTheLaneCannotReadIsAProblem(t *testing.T) {
 	}
 }
 
+// The finder often closes its block with the marker too. The block is still
+// the one before it.
+func TestAnAnswerBlockClosedWithTheMarkerIsStillRead(t *testing.T) {
+	closed := rcParseTestFinderOutput("Some prose first.\n\n" + rcFakeTestFinderAnswer + "\n" + rcTestFinderMarker + "\n")
+	open := rcParseTestFinderOutput(rcFakeTestFinderAnswer)
+	if closed.problem != "" || len(closed.claims) != len(open.claims) || len(closed.bullets) != len(open.bullets) || len(closed.bullets) == 0 {
+		t.Errorf("closed block: problem %q, %d claim(s), %d finding(s); want the %d and %d of the open block",
+			closed.problem, len(closed.claims), len(closed.bullets), len(open.claims), len(open.bullets))
+	}
+	quotedFirst := rcParseTestFinderOutput("I will end with " + rcTestFinderMarker + " as asked.\n" + rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS: none\n")
+	if quotedFirst.problem != "" || len(quotedFirst.bullets) != 0 {
+		t.Errorf("marker quoted in prose first: %+v, want the real block read", quotedFirst)
+	}
+}
+
 func TestTheRecordKeepsTheFindersAnswer(t *testing.T) {
 	unreadable := &rcTestScriptedAgents{answers: map[string]string{rcStageSpecTests: rcTestFinderMarker + "\nCLAIMS: none\n"}}
 	failed := rcTestRunLane(t, unreadable, rcTestLaneConfig{ClaimsAvailable: true, ChangedPaths: []string{"calc/calc.go"}}, nil)
@@ -199,7 +214,7 @@ func rcTestConfirmedFindings(importance ...string) []rcTestFinding {
 
 func TestFiveConfirmedFindingsPublishThreeAndKeepAllWithTheirRank(t *testing.T) {
 	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: rcTestConfirmedFindings("low", "high", "medium", "high", "low"), proposed: 5}
-	record := rcAssembleTestReview(outcome, nil, nil, true)
+	record := rcAssembleTestReview(outcome, nil, nil, true, nil)
 	if record.Counts.Confirmed != 5 || record.Counts.Published != 3 {
 		t.Fatalf("counts = %+v, want 5 confirmed, 3 published", record.Counts)
 	}
@@ -228,7 +243,7 @@ func TestAFindingTheDefectReviewPublishesAppearsOnceAsTheDefect(t *testing.T) {
 		// Refuted, so not published: it folds nothing.
 		{ID: 8, Status: rcStatusRefuted, Issue: "a_test.go:20 — asserts the wrong value (severity: medium)"},
 	}
-	record := rcAssembleTestReview(outcome, nil, defects, true)
+	record := rcAssembleTestReview(outcome, nil, defects, true, nil)
 	if record.Findings[0].Status != rcTestIsDefect || record.Findings[0].Published || !strings.Contains(record.Findings[0].Reason, "7") {
 		t.Errorf("finding beside defect 7 = %+v, want folded into it", record.Findings[0])
 	}
@@ -257,7 +272,7 @@ func TestADefectOnATestKeepsTheOtherFindingsAboutThatTest(t *testing.T) {
 	defects := []rcAllegationResult{
 		{ID: 2, Status: rcStatusSupported, Issue: "spawn/name_test.go:62 — the test discards the third return value, so it has no assertion (severity: medium)"},
 	}
-	record := rcAssembleTestReview(outcome, nil, defects, true)
+	record := rcAssembleTestReview(outcome, nil, defects, true, nil)
 	if record.Findings[0].Status != rcTestIsDefect || record.Findings[0].Published {
 		t.Errorf("the cannot-fail finding = %+v, want folded into the defect", record.Findings[0])
 	}
@@ -268,6 +283,59 @@ func TestADefectOnATestKeepsTheOtherFindingsAboutThatTest(t *testing.T) {
 	}
 	if record.Counts.AlsoDefects != 1 || record.Counts.Published != 2 {
 		t.Errorf("counts = %+v, want 1 folded and 2 published", record.Counts)
+	}
+}
+
+// The head of kai-engine#58: the defect says the fallback test passes with
+// the timeout removed; a spec finding says nothing tests the 5s bound. One
+// point. A second finding about the same test is not the defect's.
+func TestAFindingThatRepeatsADefectIsFoldedByAsking(t *testing.T) {
+	boundUntested := rcTestFinding{ID: 1, Question: rcTestQuestionSpec, Finding: "Nothing tests the 5s bound", Subject: "name.go:129",
+		Test: "spawn/name_test.go:81", Counterexample: "set the timeout to 1h", Status: rcTestConfirmed, Importance: "high", Source: rcTestSourceFinder}
+	parsingUntested := boundUntested
+	parsingUntested.ID, parsingUntested.Finding, parsingUntested.Counterexample = 2, "The baseline key is never parsed in a test", "read the key basline"
+	defects := []rcAllegationResult{
+		{ID: 4, Status: rcStatusRefuted, Issue: "spawn/name.go:98 — discards dirty (severity: low)"},
+		{ID: 9, Status: rcStatusSupported, Issue: "spawn/name_test.go:81 — the fallback test still passes with the 5s context removed (severity: medium)"},
+	}
+	asked := ""
+	sameAsDefect := func(user string) (string, error) {
+		asked = user
+		return "F1 = D1\nF7 = D1\nF2 = D5\n", nil
+	}
+	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: []rcTestFinding{boundUntested, parsingUntested}, proposed: 2}
+	record := rcAssembleTestReview(outcome, nil, defects, true, sameAsDefect)
+	if !strings.Contains(asked, "[D1] spawn/name_test.go:81") || strings.Contains(asked, "discards dirty") || !strings.Contains(asked, "[F2] The baseline key") {
+		t.Errorf("asked:\n%s\nwant the published defect and both findings, and not the refuted allegation", asked)
+	}
+	if record.Findings[0].Status != rcTestIsDefect || !strings.Contains(record.Findings[0].Reason, "9") {
+		t.Errorf("the repeat = %+v, want folded into defect 9", record.Findings[0])
+	}
+	if record.Findings[1].Status != rcTestConfirmed || !record.Findings[1].Published {
+		t.Errorf("the other finding = %+v, want published: the answer's numbers for it were out of range", record.Findings[1])
+	}
+	if record.Counts.AlsoDefects != 1 || record.Counts.Published != 1 {
+		t.Errorf("counts = %+v", record.Counts)
+	}
+}
+
+func TestAskingAboutRepeatsChangesNothingWhenItFailsOrHasNothingToCompare(t *testing.T) {
+	defects := []rcAllegationResult{{ID: 9, Status: rcStatusSupported, Issue: "a.go:3 — off by one (severity: medium)"}}
+	failing := func(string) (string, error) { return "", errors.New("503") }
+	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: rcTestConfirmedFindings("high"), proposed: 1}
+	if record := rcAssembleTestReview(outcome, nil, defects, true, failing); record.Counts.AlsoDefects != 0 || record.Counts.Published != 1 {
+		t.Errorf("a failed call: counts = %+v, want the finding published", record.Counts)
+	}
+	calls := 0
+	counting := func(string) (string, error) { calls++; return "NONE", nil }
+	rcAssembleTestReview(rcTestLaneOutcome{finder: rcTestFinderRan, findings: rcTestConfirmedFindings("high")}, nil, nil, true, counting)
+	rcAssembleTestReview(rcTestLaneOutcome{finder: rcTestFinderRan}, nil, defects, true, counting)
+	skipOnly := rcAssembleTestReview(rcTestLaneOutcome{finder: rcTestFinderOff}, rcTestSkipFindings(rcTestSkipDiff), defects, true, counting)
+	if calls != 0 {
+		t.Errorf("asked %d time(s) with no defect, no finding, or only a skipped test to compare", calls)
+	}
+	if skipOnly.Counts.Published != 1 {
+		t.Errorf("skip-only counts = %+v", skipOnly.Counts)
 	}
 }
 
@@ -308,7 +376,7 @@ func TestANewlySkippedTestIsReportedWithNoModel(t *testing.T) {
 		},
 	})
 	lane.start(context.Background(), context.Background(), agent.Options{})
-	record := lane.finish(time.Second, nil)
+	record := lane.finish(time.Second, nil, nil)
 	if agentCalls != 0 {
 		t.Errorf("%d agent call(s) with no finder model", agentCalls)
 	}
@@ -337,7 +405,7 @@ func TestARuntimeSkipIsNotReportedAsATestThatNeverRuns(t *testing.T) {
 
 func TestSkippedTestsRankAheadOfTheFindersFindings(t *testing.T) {
 	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: rcTestConfirmedFindings("high", "high", "high"), proposed: 3}
-	record := rcAssembleTestReview(outcome, rcTestSkipFindings(rcTestSkipDiff), nil, true)
+	record := rcAssembleTestReview(outcome, rcTestSkipFindings(rcTestSkipDiff), nil, true, nil)
 	last := record.Findings[len(record.Findings)-1]
 	if last.Source != rcTestSourceSkipCheck || last.Rank != 1 || !last.Published {
 		t.Errorf("skip finding = %+v, want rank 1", last)
@@ -376,7 +444,7 @@ func rcTestRunLane(t *testing.T, scripted *rcTestScriptedAgents, config rcTestLa
 	config.FinderModel, config.CheckModel, config.RunAgent = "finder-model", "check-model", scripted.run
 	lane := newRcTestLane(true, config)
 	lane.start(context.Background(), context.Background(), agent.Options{Prompt: "AUTHOR CONTEXT ...\nDIFF ..."})
-	return lane.finish(10*time.Second, defects)
+	return lane.finish(10*time.Second, defects, nil)
 }
 
 func TestLaneRunsFinderThenCheckAndCountsEachStep(t *testing.T) {
@@ -470,7 +538,7 @@ func TestTheLaneIsSafeInAnyOrderAndWhenOff(t *testing.T) {
 	var off *rcTestLane
 	off.start(context.Background(), context.Background(), agent.Options{})
 	off.stop()
-	if record := off.finish(time.Second, nil); record != nil {
+	if record := off.finish(time.Second, nil, nil); record != nil {
 		t.Errorf("a lane that is off wrote a record: %+v", record)
 	}
 	if newRcTestLane(false, rcTestLaneConfig{}) != nil {
@@ -482,12 +550,12 @@ func TestTheLaneIsSafeInAnyOrderAndWhenOff(t *testing.T) {
 		ChangedPaths: []string{"calc/calc.go"}, RawDiff: rcTestSkipDiff})
 	lane.stop()
 	// Finished before it was started: skipped tests only.
-	if record := lane.finish(time.Second, nil); record.Counts.SkippedTests != 1 || record.Finder != rcTestFinderSkipped {
+	if record := lane.finish(time.Second, nil, nil); record.Counts.SkippedTests != 1 || record.Finder != rcTestFinderSkipped {
 		t.Errorf("finish before start = finder %q counts %+v", record.Finder, record.Counts)
 	}
 	lane.start(context.Background(), context.Background(), agent.Options{})
 	lane.start(context.Background(), context.Background(), agent.Options{})
-	record := lane.finish(10*time.Second, nil)
+	record := lane.finish(10*time.Second, nil, nil)
 	lane.stop()
 	lane.stop()
 	if record.Finder != rcTestFinderRan || len(scripted.stages) != 1 {

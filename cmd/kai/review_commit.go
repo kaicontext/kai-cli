@@ -1611,7 +1611,8 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	if inc.Challenge != nil {
 		publishedDefects = inc.Challenge.Allegations
 	}
-	inc.Tests = testLane.finish(rcTestLaneGrace, publishedDefects)
+	sameAsDefect := testLane.sameAsDefectAsk(publicationCtx, prov)
+	inc.Tests = testLane.finish(rcTestLaneGrace, publishedDefects, sameAsDefect)
 	final := rcPutEarlierTags(raw, earlier)
 	if prior != nil {
 		inc.Earlier = rcEarlierStatuses(prior, earlierClaims, final, inc.Challenge, earlier, priorChanged, priorKnown)

@@ -103,68 +103,6 @@ func rcTestSkipSentence(directives []string) string {
 	return "This change adds " + list + ", so the test no longer runs and passes without checking anything."
 }
 
-// rcTestDefectRadius is how close, in lines of the same file, a published
-// defect must sit to a test finding's test for the two to be one point.
-const rcTestDefectRadius = 3
-
-// rcTestFoldDefects marks the confirmed findings the defect review already
-// publishes, and returns how many. A defect that cites a test (within
-// rcTestDefectRadius lines) says that test cannot fail, so it is the same
-// point as a would-fail finding on that test, which then appears once, as the
-// defect. Findings under the other questions say something else about the
-// same test (a stated behaviour nothing covers, a case left out) and stay:
-// the first real run of the lane (kai-engine#58) lost two of those to a
-// defect about a discarded result, because the fold went by location alone.
-func rcTestFoldDefects(findings []rcTestFinding, defects []rcAllegationResult) int {
-	folded := 0
-	for i := range findings {
-		finding := &findings[i]
-		if finding.Status != rcTestConfirmed || finding.Question != rcTestQuestionWouldFail {
-			continue
-		}
-		testPath, testLine, located := rcTestSplitLocation(finding.Test)
-		if !located {
-			continue
-		}
-		for _, defect := range defects {
-			if defect.Status != rcStatusSupported || !rcTestDefectCites(defect.Issue, testPath, testLine) {
-				continue
-			}
-			finding.Status = rcTestIsDefect
-			finding.Reason = fmt.Sprintf("published as defect %d", defect.ID)
-			folded++
-			break
-		}
-	}
-	return folded
-}
-
-func rcTestDefectCites(issue, testPath string, testLine int) bool {
-	for _, cited := range rcIssueLocations(issue) {
-		distance := cited.line - testLine
-		if distance < 0 {
-			distance = -distance
-		}
-		if cited.path == testPath && distance <= rcTestDefectRadius {
-			return true
-		}
-	}
-	return false
-}
-
-// rcTestSplitLocation splits "path:line".
-func rcTestSplitLocation(location string) (filePath string, line int, ok bool) {
-	colonAt := strings.LastIndex(location, ":")
-	if colonAt <= 0 {
-		return "", 0, false
-	}
-	line, convErr := strconv.Atoi(location[colonAt+1:])
-	if convErr != nil || line <= 0 {
-		return "", 0, false
-	}
-	return location[:colonAt], line, true
-}
-
 var rcTestImportanceOrder = map[string]int{"high": 0, "medium": 1, "low": 2}
 
 // rcTestRankAndCap ranks the confirmed findings and publishes the first
@@ -232,11 +170,14 @@ func rcTestSection(findings []rcTestFinding) string {
 
 // rcAssembleTestReview builds the lane's record from the model stages'
 // outcome, the skipped tests and the defect review's allegations.
-func rcAssembleTestReview(outcome rcTestLaneOutcome, skipped []rcTestFinding, defects []rcAllegationResult, claimsAvailable bool) *rcTestLaneReview {
+// sameAsDefect asks which findings repeat a defect; nil folds by location
+// only.
+func rcAssembleTestReview(outcome rcTestLaneOutcome, skipped []rcTestFinding, defects []rcAllegationResult, claimsAvailable bool, sameAsDefect rcTestAsk) *rcTestLaneReview {
 	record := &rcTestLaneReview{
 		Finder:          outcome.finder,
 		Note:            outcome.note,
 		FinderAnswer:    outcome.finderAnswer,
+		Usage:           append([]rcTestStageUsage{}, outcome.usage...),
 		ClaimsAvailable: claimsAvailable,
 		Claims:          append([]rcTestClaim{}, outcome.claims...),
 		Findings:        append([]rcTestFinding{}, outcome.findings...),
@@ -252,7 +193,9 @@ func rcAssembleTestReview(outcome rcTestLaneOutcome, skipped []rcTestFinding, de
 			counts.Unverified++
 		}
 	}
-	counts.AlsoDefects = rcTestFoldDefects(record.Findings, defects)
+	foldedByLocation := rcTestFoldDefects(record.Findings, defects)
+	foldedByAsking := rcTestFoldSameAsDefect(record.Findings, defects, sameAsDefect)
+	counts.AlsoDefects = foldedByLocation + foldedByAsking
 	for _, skip := range skipped {
 		skip.ID = len(record.Findings) + 1
 		record.Findings = append(record.Findings, skip)

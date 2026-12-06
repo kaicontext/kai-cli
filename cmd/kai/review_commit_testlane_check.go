@@ -89,8 +89,9 @@ func rcTestCheckOptions(reviewOpts agent.Options, config rcTestLaneConfig, findi
 // rcRunTestCheck checks findings in place. Every finding leaves with a
 // status: the check's verdict, or unverified when the check failed, did not
 // answer for it, or never saw it (past rcTestLaneMaxChecked). The returned
-// note says when the check as a whole did not run to an answer.
-func rcRunTestCheck(ctx context.Context, config rcTestLaneConfig, reviewOpts agent.Options, findings []rcTestFinding) (note string) {
+// note says when the check as a whole did not run to an answer; the result
+// is the check agent's, nil when its run failed.
+func rcRunTestCheck(ctx context.Context, config rcTestLaneConfig, reviewOpts agent.Options, findings []rcTestFinding) (note string, checkResult *agent.Result) {
 	checked := findings
 	if len(checked) > rcTestLaneMaxChecked {
 		checked = findings[:rcTestLaneMaxChecked]
@@ -107,7 +108,7 @@ func rcRunTestCheck(ctx context.Context, config rcTestLaneConfig, reviewOpts age
 	checkResult, checkErr := config.RunAgent(ctx, rcStageTestCheck, checkOpts)
 	if checkErr != nil {
 		fmt.Fprintf(os.Stderr, "  test review: check failed: %v — nothing from the finder is published\n", checkErr)
-		return "the test check's run failed"
+		return "the test check's run failed", nil
 	}
 	checkText := ""
 	if checkResult != nil {
@@ -115,9 +116,9 @@ func rcRunTestCheck(ctx context.Context, config rcTestLaneConfig, reviewOpts age
 	}
 	if !rcApplyTestCheck(checkText, checked) {
 		fmt.Fprintf(os.Stderr, "  test review: check ended without a %s block — nothing from the finder is published\n", rcTestCheckMarker)
-		return "the test check ended without an answer"
+		return "the test check ended without an answer", checkResult
 	}
-	return ""
+	return "", checkResult
 }
 
 var (

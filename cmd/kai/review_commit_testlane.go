@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/provider"
 )
 
 const (
@@ -144,6 +145,8 @@ type rcTestLaneReview struct {
 	// characters: what tells a finder that found nothing from one whose
 	// answer could not be read.
 	FinderAnswer string `json:"finderAnswer,omitempty"`
+	// Usage is what the finder and the check used, in the order they ran.
+	Usage []rcTestStageUsage `json:"usage,omitempty"`
 	// ClaimsAvailable is false when the author wrote too little to state a
 	// behaviour; the spec question is then skipped and Claims is empty.
 	ClaimsAvailable bool            `json:"claimsAvailable"`
@@ -198,6 +201,30 @@ type rcTestLaneOutcome struct {
 	dropped  int
 	// finderAnswer is the finder's answer block as it wrote it, capped.
 	finderAnswer string
+	usage        []rcTestStageUsage
+}
+
+// rcTestStageUsage is what one of the lane's model stages used.
+type rcTestStageUsage struct {
+	Stage   string  `json:"stage"`
+	Model   string  `json:"model"`
+	Seconds float64 `json:"seconds"`
+	// TokensIn is uncached input; the cache counts are apart from it.
+	TokensIn          int `json:"tokensIn"`
+	TokensOut         int `json:"tokensOut"`
+	TokensCacheRead   int `json:"tokensCacheRead"`
+	TokensCacheCreate int `json:"tokensCacheCreate"`
+}
+
+// rcTestUsageOf reads a stage's usage off its result; a nil result used
+// nothing that was reported.
+func rcTestUsageOf(stage, model string, started time.Time, result *agent.Result) rcTestStageUsage {
+	usage := rcTestStageUsage{Stage: stage, Model: model, Seconds: time.Since(started).Round(100 * time.Millisecond).Seconds()}
+	if result != nil {
+		usage.TokensIn, usage.TokensOut = result.TokensIn, result.TokensOut
+		usage.TokensCacheRead, usage.TokensCacheCreate = result.TokensCacheRead, result.TokensCacheCreate
+	}
+	return usage
 }
 
 // rcTestLane is one review's test lane. A nil lane is a lane that is off:
@@ -337,10 +364,11 @@ func (lane *rcTestLane) run(finderCtx, checkCtx context.Context, reviewOpts agen
 	if finderResult != nil {
 		finderText = finderResult.FinalText
 	}
+	finderUsage := rcTestUsageOf(rcStageSpecTests, lane.config.FinderModel, started, finderResult)
 	finderAnswer := rcParseTestFinderOutput(finderText)
 	if finderAnswer.problem != "" {
 		fmt.Fprintf(os.Stderr, "  test review: %s, after %s — nothing from the finder is published; its answer is in the record\n", finderAnswer.problem, time.Since(started).Round(time.Second))
-		return rcTestLaneOutcome{finder: rcTestFinderFailed, note: finderAnswer.problem, finderAnswer: finderAnswer.block}
+		return rcTestLaneOutcome{finder: rcTestFinderFailed, note: finderAnswer.problem, finderAnswer: finderAnswer.block, usage: []rcTestStageUsage{finderUsage}}
 	}
 	claims, bullets := finderAnswer.claims, finderAnswer.bullets
 	if !lane.config.ClaimsAvailable {
@@ -349,19 +377,31 @@ func (lane *rcTestLane) run(finderCtx, checkCtx context.Context, reviewOpts agen
 	findings, dropped := rcTestContractFilter(bullets)
 	fmt.Fprintf(os.Stderr, "  test review: finder listed %d claim(s) and proposed %d finding(s), %d dropped for lack of a subject, test location or counterexample, in %s\n",
 		len(claims), len(bullets), dropped, time.Since(started).Round(time.Second))
-	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, claims: claims, findings: findings, proposed: len(bullets), dropped: dropped, finderAnswer: finderAnswer.block}
+	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, claims: claims, findings: findings, proposed: len(bullets), dropped: dropped, finderAnswer: finderAnswer.block, usage: []rcTestStageUsage{finderUsage}}
 	if len(findings) == 0 {
 		return outcome
 	}
 	checkStarted := time.Now()
 	checkCtx, cancelCheck := context.WithTimeout(checkCtx, rcTestCheckTimeout)
 	defer cancelCheck()
-	checkNote := rcRunTestCheck(checkCtx, lane.config, reviewOpts, outcome.findings)
+	checkNote, checkResult := rcRunTestCheck(checkCtx, lane.config, reviewOpts, outcome.findings)
 	if checkNote != "" {
 		outcome.note = checkNote
 	}
+	checkUsage := rcTestUsageOf(rcStageTestCheck, lane.config.CheckModel, checkStarted, checkResult)
+	outcome.usage = append(outcome.usage, checkUsage)
 	fmt.Fprintf(os.Stderr, "  test review: check done in %s\n", time.Since(checkStarted).Round(time.Second))
 	return outcome
+}
+
+// sameAsDefectAsk is the call finish makes to ask which findings repeat a
+// published defect, on the check's model; nil on a nil lane or when the
+// check names no model.
+func (lane *rcTestLane) sameAsDefectAsk(ctx context.Context, prov provider.Provider) rcTestAsk {
+	if lane == nil {
+		return nil
+	}
+	return rcTestSameAsk(ctx, prov, lane.config.CheckModel)
 }
 
 // stop cancels whatever the lane still has running. Safe at any time, on a
@@ -377,8 +417,9 @@ func (lane *rcTestLane) stop() {
 // finder's checked findings and the skipped tests, less what the defect
 // review already publishes, ranked and capped. defects is the defect
 // review's allegations. A lane that was never started reports skipped tests
-// only; a nil lane returns nil.
-func (lane *rcTestLane) finish(wait time.Duration, defects []rcAllegationResult) *rcTestLaneReview {
+// only; a nil lane returns nil. sameAsDefect asks which findings repeat a
+// defect (rcTestSameAsk); nil folds by location only.
+func (lane *rcTestLane) finish(wait time.Duration, defects []rcAllegationResult, sameAsDefect rcTestAsk) *rcTestLaneReview {
 	if lane == nil {
 		return nil
 	}
@@ -393,7 +434,7 @@ func (lane *rcTestLane) finish(wait time.Duration, defects []rcAllegationResult)
 	}
 	lane.stop()
 	skipped := rcTestSkipFindings(lane.config.RawDiff)
-	record := rcAssembleTestReview(outcome, skipped, defects, lane.config.ClaimsAvailable)
+	record := rcAssembleTestReview(outcome, skipped, defects, lane.config.ClaimsAvailable, sameAsDefect)
 	counts := record.Counts
 	fmt.Fprintf(os.Stderr, "  test review: proposed %d, dropped by contract %d, refuted %d, unverified %d, confirmed %d (also defects %d), skipped tests %d, published %d\n",
 		counts.Proposed, counts.DroppedByContract, counts.Refuted, counts.Unverified, counts.Confirmed, counts.AlsoDefects, counts.SkippedTests, counts.Published)
