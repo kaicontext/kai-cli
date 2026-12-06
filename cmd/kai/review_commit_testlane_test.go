@@ -176,7 +176,11 @@ func TestFiveConfirmedFindingsPublishThreeAndKeepAllWithTheirRank(t *testing.T) 
 }
 
 func TestAFindingTheDefectReviewPublishesAppearsOnceAsTheDefect(t *testing.T) {
-	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: rcTestConfirmedFindings("high", "high"), proposed: 2}
+	wouldFailFindings := rcTestConfirmedFindings("high", "high")
+	for i := range wouldFailFindings {
+		wouldFailFindings[i].Question = rcTestQuestionWouldFail
+	}
+	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: wouldFailFindings, proposed: 2}
 	defects := []rcAllegationResult{
 		{ID: 7, Status: rcStatusSupported, Issue: "a_test.go:11 — the test discards the value it calls for, so it cannot fail (severity: medium)"},
 		// Refuted, so not published: it folds nothing.
@@ -194,6 +198,34 @@ func TestAFindingTheDefectReviewPublishesAppearsOnceAsTheDefect(t *testing.T) {
 	}
 	if strings.Contains(record.Section, "a_test.go:10") {
 		t.Errorf("the section repeats the defect:\n%s", record.Section)
+	}
+}
+
+// The shape of the first real run (kai-engine#58, first commit): one defect
+// about a test that discards its result, and three findings citing that test.
+// Only the one that says the test cannot fail is the defect's point.
+func TestADefectOnATestKeepsTheOtherFindingsAboutThatTest(t *testing.T) {
+	cannotFail := rcTestFinding{ID: 1, Question: rcTestQuestionWouldFail, Finding: "The only new test makes no assertion", Subject: "name.go:80",
+		Test: "spawn/name_test.go:62", Counterexample: "return \"\", false, \"\"", Status: rcTestConfirmed, Importance: "high", Source: rcTestSourceFinder}
+	parsingUntested := cannotFail
+	parsingUntested.ID, parsingUntested.Question, parsingUntested.Finding = 2, rcTestQuestionSpec, "No test checks the baseline field is parsed"
+	branchUntested := cannotFail
+	branchUntested.ID, branchUntested.Question, branchUntested.Finding = 3, rcTestQuestionSpec, "The branch where git HEAD succeeds has no test"
+	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, findings: []rcTestFinding{cannotFail, parsingUntested, branchUntested}, proposed: 3}
+	defects := []rcAllegationResult{
+		{ID: 2, Status: rcStatusSupported, Issue: "spawn/name_test.go:62 — the test discards the third return value, so it has no assertion (severity: medium)"},
+	}
+	record := rcAssembleTestReview(outcome, nil, defects, true)
+	if record.Findings[0].Status != rcTestIsDefect || record.Findings[0].Published {
+		t.Errorf("the cannot-fail finding = %+v, want folded into the defect", record.Findings[0])
+	}
+	for _, kept := range record.Findings[1:] {
+		if kept.Status != rcTestConfirmed || !kept.Published {
+			t.Errorf("finding %d = %+v, want published beside the defect", kept.ID, kept)
+		}
+	}
+	if record.Counts.AlsoDefects != 1 || record.Counts.Published != 2 {
+		t.Errorf("counts = %+v, want 1 folded and 2 published", record.Counts)
 	}
 }
 
@@ -243,6 +275,21 @@ func TestANewlySkippedTestIsReportedWithNoModel(t *testing.T) {
 	}
 	if !strings.Contains(record.Section, "src/cart.test.ts:11") || !strings.Contains(record.Section, "it.skip") {
 		t.Errorf("section does not name the skipped test:\n%s", record.Section)
+	}
+}
+
+// A skip call in a test's body is conditional: the section must not say the
+// test never runs.
+func TestARuntimeSkipIsNotReportedAsATestThatNeverRuns(t *testing.T) {
+	conditional := rcTestSkipSentence([]string{"t.Skipf("})
+	if strings.Contains(conditional, "no longer runs") || !strings.Contains(conditional, "condition") {
+		t.Errorf("t.Skipf( sentence = %q", conditional)
+	}
+	if outright := rcTestSkipSentence([]string{"it.skip"}); !strings.Contains(outright, "no longer runs") {
+		t.Errorf("it.skip sentence = %q", outright)
+	}
+	if only := rcTestSkipSentence([]string{"describe.only"}); !strings.Contains(only, "every other test") {
+		t.Errorf("describe.only sentence = %q", only)
 	}
 }
 

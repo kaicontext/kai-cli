@@ -67,14 +67,28 @@ func rcTestAddedLineWith(lines []rcHint, directive string) int {
 	return 0
 }
 
-// rcTestSkipSentence says what the added directives do.
+// rcTestRuntimeSkip reports a directive that is a call inside a test's body
+// (t.Skip, pytest.skip, skipTest), which skips only when the code reaches it,
+// as opposed to one that marks the test skipped outright (it.skip, @skip).
+func rcTestRuntimeSkip(directive string) bool {
+	return strings.HasSuffix(strings.TrimSpace(directive), "(") && !strings.HasPrefix(directive, "@")
+}
+
+// rcTestSkipSentence says what the added directives do. A skip call inside a
+// test's body is usually behind a condition, so the sentence says where it
+// bites and does not claim the test never runs: the first real run of the
+// lane (kai-engine#58) reported a new test's "skip when git is missing" as
+// a test that no longer runs.
 func rcTestSkipSentence(directives []string) string {
 	quoted := make([]string, len(directives))
-	onlyCount := 0
+	onlyCount, runtimeCount := 0, 0
 	for i, directive := range directives {
 		quoted[i] = "`" + directive + "`"
 		if strings.HasSuffix(directive, ".only") {
 			onlyCount++
+		}
+		if rcTestRuntimeSkip(directive) {
+			runtimeCount++
 		}
 	}
 	list := strings.Join(quoted, ", ")
@@ -83,6 +97,8 @@ func rcTestSkipSentence(directives []string) string {
 		return "This change adds " + list + ", so every other test in the file stops running."
 	case onlyCount > 0:
 		return "This change adds " + list + ": the skipped tests no longer run, and .only stops every other test in the file."
+	case runtimeCount == len(directives):
+		return "This change adds a skip (" + list + "). Wherever its condition holds, including on the machine that runs CI, the test passes without checking anything."
 	}
 	return "This change adds " + list + ", so the test no longer runs and passes without checking anything."
 }
@@ -92,14 +108,18 @@ func rcTestSkipSentence(directives []string) string {
 const rcTestDefectRadius = 3
 
 // rcTestFoldDefects marks the confirmed findings the defect review already
-// publishes: a defect that cites the finding's test, within
-// rcTestDefectRadius lines, is the same point, and it appears once, as the
-// defect. Returns how many were folded.
+// publishes, and returns how many. A defect that cites a test (within
+// rcTestDefectRadius lines) says that test cannot fail, so it is the same
+// point as a would-fail finding on that test, which then appears once, as the
+// defect. Findings under the other questions say something else about the
+// same test (a stated behaviour nothing covers, a case left out) and stay:
+// the first real run of the lane (kai-engine#58) lost two of those to a
+// defect about a discarded result, because the fold went by location alone.
 func rcTestFoldDefects(findings []rcTestFinding, defects []rcAllegationResult) int {
 	folded := 0
 	for i := range findings {
 		finding := &findings[i]
-		if finding.Status != rcTestConfirmed {
+		if finding.Status != rcTestConfirmed || finding.Question != rcTestQuestionWouldFail {
 			continue
 		}
 		testPath, testLine, located := rcTestSplitLocation(finding.Test)
