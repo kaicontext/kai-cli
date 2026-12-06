@@ -720,3 +720,74 @@ func TestReviewWithTheTestsPackAloneRunsTheFinderOnItsDefault(t *testing.T) {
 		t.Errorf("run record for %s = %+v, want it run on the default %q", rcStageSpecTests, recorded, wantModel)
 	}
 }
+
+// A skip call in a test's body stays conditional in the sentence when the
+// same file gains an outright skip or an .only beside it.
+func TestARuntimeSkipBesideAnotherDirectiveIsStillConditional(t *testing.T) {
+	for _, directives := range [][]string{{"describe.only", "t.Skipf("}, {"it.skip", "pytest.skip("}} {
+		sentence := rcTestSkipSentence(directives)
+		runtimeAt := strings.Index(sentence, "This change adds a skip (")
+		if runtimeAt < 0 || !strings.Contains(sentence[runtimeAt:], "Wherever its condition holds") {
+			t.Errorf("%v: %q does not say the body skip is conditional", directives, sentence)
+			continue
+		}
+		if strings.Contains(sentence[runtimeAt:], "no longer run") {
+			t.Errorf("%v: %q says the conditionally skipped test never runs", directives, sentence)
+		}
+		if strings.Contains(sentence[:runtimeAt], directives[1]) {
+			t.Errorf("%v: %q lists the body skip with the outright directives", directives, sentence)
+		}
+	}
+}
+
+// "off" or "none" for the check is a switch, never a model name.
+func TestTheCheckModelReadsOffAsNoModel(t *testing.T) {
+	for _, value := range []string{"off", "none", " off "} {
+		t.Setenv("KAI_TEST_CHECK_MODEL", value)
+		if checkModel := rcTestCheckModel("some/factcheck-model"); checkModel != "" {
+			t.Errorf("KAI_TEST_CHECK_MODEL=%q gave check model %q, want none", value, checkModel)
+		}
+	}
+	t.Setenv("KAI_TEST_CHECK_MODEL", "")
+	if checkModel := rcTestCheckModel("some/factcheck-model"); checkModel != "some/factcheck-model" {
+		t.Errorf("unset gave check model %q, want the fact-check's", checkModel)
+	}
+}
+
+// The check off and the finder on: no model is called for the lane, since
+// nothing of the finder's is published unchecked, and the record says why.
+func TestReviewWithTheTestsPackAndTheCheckOffMakesNoLaneCall(t *testing.T) {
+	bundle, fake := rcTestLaneReviewRun(t, "rules: [tests]\n", map[string]string{"KAI_TEST_CHECK_MODEL": "off"})
+	if finder, check := rcTestLaneSteps(fake); finder+check != 0 {
+		t.Errorf("%d finder and %d check call(s) with the check off", finder, check)
+	}
+	if bundle.Tests == nil || bundle.Tests.Finder != rcTestFinderOff {
+		t.Fatalf("tests record = %+v, want one that says the finder did not run", bundle.Tests)
+	}
+	for _, stage := range []string{rcStageSpecTests, rcStageTestCheck} {
+		if recorded := bundle.Run.Stages[stage]; recorded == nil || recorded.Status != rcRunOff {
+			t.Errorf("run record for %s = %+v, want off", stage, recorded)
+		}
+	}
+}
+
+// A lane handed a finder and no check model starts neither.
+func TestALaneWithNoCheckModelDoesNotRunTheFinder(t *testing.T) {
+	finderRuns := 0
+	lane := newRcTestLane(true, rcTestLaneConfig{
+		FinderModel:  "some/finder-model",
+		ChangedPaths: []string{"pay/pay.go"},
+		RunAgent: func(ctx context.Context, stage string, opts agent.Options) (*agent.Result, error) {
+			finderRuns++
+			return &agent.Result{}, nil
+		},
+	})
+	lane.start(context.Background(), context.Background(), agent.Options{})
+	record := lane.finish(time.Second, nil, nil)
+	if finderRuns != 0 {
+		t.Errorf("%d agent run(s) with no check model, want 0", finderRuns)
+	}
+	if record.Finder != rcTestFinderOff || !strings.Contains(record.Note, rcStageTestCheck) {
+		t.Errorf("record finder %q note %q, want off with a note naming %s", record.Finder, record.Note, rcStageTestCheck)
+	}
+}

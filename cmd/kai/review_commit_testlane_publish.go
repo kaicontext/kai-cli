@@ -74,33 +74,36 @@ func rcTestRuntimeSkip(directive string) bool {
 	return strings.HasSuffix(strings.TrimSpace(directive), "(") && !strings.HasPrefix(directive, "@")
 }
 
-// rcTestSkipSentence says what the added directives do. A skip call inside a
-// test's body is usually behind a condition, so the sentence says where it
-// bites and does not claim the test never runs: the first real run of the
-// lane (kai-engine#58) reported a new test's "skip when git is missing" as
-// a test that no longer runs.
+// rcTestSkipSentence says what the added directives do, a sentence for each
+// kind present. A skip call inside a test's body is usually behind a
+// condition, so its sentence says where it bites and does not claim the test
+// never runs, whatever other directives the file gains beside it: the first
+// real run of the lane (kai-engine#58) reported a new test's "skip when git
+// is missing" as a test that no longer runs.
 func rcTestSkipSentence(directives []string) string {
-	quoted := make([]string, len(directives))
-	onlyCount, runtimeCount := 0, 0
-	for i, directive := range directives {
-		quoted[i] = "`" + directive + "`"
-		if strings.HasSuffix(directive, ".only") {
-			onlyCount++
-		}
-		if rcTestRuntimeSkip(directive) {
-			runtimeCount++
+	var only, runtime, outright []string
+	for _, directive := range directives {
+		quoted := "`" + directive + "`"
+		switch {
+		case strings.HasSuffix(directive, ".only"):
+			only = append(only, quoted)
+		case rcTestRuntimeSkip(directive):
+			runtime = append(runtime, quoted)
+		default:
+			outright = append(outright, quoted)
 		}
 	}
-	list := strings.Join(quoted, ", ")
-	switch {
-	case onlyCount == len(directives):
-		return "This change adds " + list + ", so every other test in the file stops running."
-	case onlyCount > 0:
-		return "This change adds " + list + ": the skipped tests no longer run, and .only stops every other test in the file."
-	case runtimeCount == len(directives):
-		return "This change adds a skip (" + list + "). Wherever its condition holds, including on the machine that runs CI, the test passes without checking anything."
+	var sentences []string
+	if len(only) > 0 {
+		sentences = append(sentences, "This change adds "+strings.Join(only, ", ")+", so every other test in the file stops running.")
 	}
-	return "This change adds " + list + ", so the test no longer runs and passes without checking anything."
+	if len(outright) > 0 {
+		sentences = append(sentences, "This change adds "+strings.Join(outright, ", ")+", so the test no longer runs and passes without checking anything.")
+	}
+	if len(runtime) > 0 {
+		sentences = append(sentences, "This change adds a skip ("+strings.Join(runtime, ", ")+"). Wherever its condition holds, including on the machine that runs CI, the test passes without checking anything.")
+	}
+	return strings.Join(sentences, " ")
 }
 
 var rcTestImportanceOrder = map[string]int{"high": 0, "medium": 1, "low": 2}

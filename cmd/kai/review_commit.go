@@ -534,13 +534,17 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// repository's rules list the tests pack, on the grounded review only.
 	// Its stages join the run's record only then, so a review without the
 	// pack records exactly what it did before. The check has nothing to
-	// check when the finder's stage names no model.
+	// check when the finder's stage names no model, and the finder is not
+	// run when the check is off: nothing of its is published unchecked.
 	testPackOn := !fast && !reviewCommitLocal && rcTestPackOn(rcActiveRules)
 	if testPackOn {
 		testFinderModel := rcEnsembleModel(rcStageSpecTests)
 		testCheckModel := ""
 		if testFinderModel != "" {
 			testCheckModel = rcTestCheckModel(rcChallengeModel(model))
+		}
+		if testCheckModel == "" {
+			testFinderModel = ""
 		}
 		stageModels[rcStageSpecTests] = testFinderModel
 		stageModels[rcStageTestCheck] = testCheckModel

@@ -258,12 +258,18 @@ func rcTestPackOn(rules *rcRepoRules) bool {
 }
 
 // rcTestCheckModel is the test check's model: KAI_TEST_CHECK_MODEL, else the
-// profile's test_check stage, else the defect fact-check's.
+// profile's test_check stage, else the defect fact-check's. "off" or "none"
+// from any of them turns the check off, as rcEnsembleModel does for the
+// ensemble stages: "" comes back, never the word as a model name.
 func rcTestCheckModel(factcheckModel string) string {
+	checkModel := rcStageModel(rcStageTestCheck, factcheckModel)
 	if fromEnv := strings.TrimSpace(os.Getenv("KAI_TEST_CHECK_MODEL")); fromEnv != "" {
-		return fromEnv
+		checkModel = fromEnv
 	}
-	return rcStageModel(rcStageTestCheck, factcheckModel)
+	if checkModel == rcEffortOff || checkModel == "none" {
+		return ""
+	}
+	return checkModel
 }
 
 // rcTestClaimsAvailable reports whether the author wrote enough, in the pull
@@ -336,6 +342,12 @@ func (lane *rcTestLane) start(finderCtx, checkCtx context.Context, reviewOpts ag
 	case lane.config.FinderModel == "" || lane.config.RunAgent == nil:
 		fmt.Fprintf(os.Stderr, "  test review: stage %s is off — reporting skipped tests only (the review profile or KAI_SPEC_TESTS_MODEL turned it off)\n", rcStageSpecTests)
 		lane.outcome <- rcTestLaneOutcome{finder: rcTestFinderOff, note: "stage " + rcStageSpecTests + " is off"}
+		return
+	case lane.config.CheckModel == "":
+		// Nothing from the finder is published unchecked, so a finder with
+		// no check behind it would be paid for and thrown away.
+		fmt.Fprintf(os.Stderr, "  test review: stage %s is off, so the finder is not run — reporting skipped tests only (the review profile or KAI_TEST_CHECK_MODEL turned it off)\n", rcStageTestCheck)
+		lane.outcome <- rcTestLaneOutcome{finder: rcTestFinderOff, note: "stage " + rcStageTestCheck + " is off, and the finder's findings are not published unchecked"}
 		return
 	}
 	finderCtx, cancelFinder := context.WithCancel(finderCtx)
