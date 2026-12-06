@@ -54,6 +54,14 @@ var rcEnsembleDefaults = map[string]struct{ modelEnv, model, effortEnv, effort s
 	rcStageSpecLogic:     {"KAI_SPEC_LOGIC_MODEL", "off", "KAI_SPEC_LOGIC_EFFORT", ""},
 	rcStageSpecSecurity:  {"KAI_SPEC_SECURITY_MODEL", "off", "KAI_SPEC_SECURITY_EFFORT", ""},
 	rcStageSpecContracts: {"KAI_SPEC_CONTRACTS_MODEL", "off", "KAI_SPEC_CONTRACTS_EFFORT", ""},
+	// The test-review finder (review_commit_testlane.go) runs only when the
+	// repository's rules list the tests pack, so its default costs nothing
+	// elsewhere. Sonnet 5.5 is what the lane's trial runs measured: about
+	// $0.05 a review, it searches for a catching test before it proposes
+	// (0 of 27 proposals refuted, all 8 published on real commits true).
+	// Haiku 4.5 proposed mostly wrong findings (7 of 10 refuted) and took
+	// four times as long. "off" leaves the lane reporting skipped tests only.
+	rcStageSpecTests: {"KAI_SPEC_TESTS_MODEL", "anthropic/claude-sonnet-5.5", "KAI_SPEC_TESTS_EFFORT", ""},
 }
 
 // rcEnsembleModel is an ensemble stage's model: the profile's, else its

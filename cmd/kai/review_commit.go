@@ -530,6 +530,25 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	for _, stage := range rcSpecialistStages {
 		stageModels[stage] = rcEnsembleModel(stage)
 	}
+	// The test-review lane (review_commit_testlane.go): on when the
+	// repository's rules list the tests pack, on the grounded review only.
+	// Its stages join the run's record only then, so a review without the
+	// pack records exactly what it did before. The check has nothing to
+	// check when the finder's stage names no model, and the finder is not
+	// run when the check is off: nothing of its is published unchecked.
+	testPackOn := !fast && !reviewCommitLocal && rcTestPackOn(rcActiveRules)
+	if testPackOn {
+		testFinderModel := rcEnsembleModel(rcStageSpecTests)
+		testCheckModel := ""
+		if testFinderModel != "" {
+			testCheckModel = rcTestCheckModel(rcChallengeModel(model))
+		}
+		if testCheckModel == "" {
+			testFinderModel = ""
+		}
+		stageModels[rcStageSpecTests] = testFinderModel
+		stageModels[rcStageTestCheck] = testCheckModel
+	}
 	if err := rcCheckProfileEfforts(stageModels); err != nil {
 		return err
 	}
@@ -624,7 +643,32 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		// The publication gate reads the reviewed commit to settle what the
 		// reviewer's own tool results do not show (review_commit_repo.go).
 		gateCtx := rcWithRepo(ctx, rcNewRepo(reviewCommitBase, ref, hash))
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep)
+		// What the author wrote, without the headers the author context
+		// adds: the test lane checks tests against stated behaviour only
+		// when there is some.
+		commitMessages := strings.Join(append(append([]string{subject, body}, rangeSubjects...), rangeBodies...), " ")
+		instructions := ""
+		if rcActiveRules != nil {
+			instructions = rcActiveRules.Instructions
+		}
+		// The graph is asked only when the lane is on.
+		var coveringTests func(sourcePath string) []string
+		if testPackOn {
+			coveringTests = rcGraphCoveringTests(asGraphDB(set.Primary().DB), set.Primary().Path)
+		}
+		testLane := newRcTestLane(testPackOn, rcTestLaneConfig{
+			FinderModel:     stageModels[rcStageSpecTests],
+			FinderEffort:    rcStageEffort(rcStageSpecTests),
+			CheckModel:      stageModels[rcStageTestCheck],
+			CheckEffort:     rcStageEffort(rcStageTestCheck),
+			ClaimsAvailable: rcTestClaimsAvailable(os.Getenv("KAI_PR_TITLE"), os.Getenv("KAI_PR_BODY"), commitMessages, instructions),
+			HasInstructions: instructions != "",
+			ChangedPaths:    rcPathsOf(files),
+			CoveringTests:   coveringTests,
+			RawDiff:         rawDiff,
+			RunAgent:        rcRunAgent,
+		})
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane)
 		if err != nil {
 			return err
 		}
@@ -752,6 +796,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		if prose != "" {
 			fmt.Fprintf(os.Stderr, "\n%s\n\n", prose)
 		}
+		if testSection := rcTestSectionOf(inc); testSection != "" {
+			fmt.Fprintf(os.Stderr, "%s\n", testSection)
+		}
 		// Carry the prose review inside the bundle as a "review" field. The
 		// server stores the bundle verbatim (json.RawMessage), so the field
 		// round-trips to `kai findings get` and the inbox without any server
@@ -844,7 +891,15 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// it was allowed, what it spent and what it compared against
 			// (review_local.go).
 			Local *rcLocalReport `json:"local,omitempty"`
-		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), rcActiveDescriptionSetting(), run, partial, partialReasons, rcLocalRun.report()}, "", "  ")
+			// Tests is the test-review lane's record
+			// (review_commit_testlane.go): the author's stated behaviours and
+			// the test that verifies each, every test finding with its status
+			// and rank, the lane's counts, and the "Tests" section as
+			// markdown. Present only when the repository's rules turn the
+			// lane on. Its findings are not in Claims, Intent.Risks or
+			// Challenge, and do not count toward Readiness.
+			Tests *rcTestLaneReview `json:"tests,omitempty"`
+		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), rcActiveDescriptionSetting(), run, partial, partialReasons, rcLocalRun.report(), rcTestsOf(inc)}, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshaling finding: %w", err)
 		}
@@ -858,30 +913,14 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Text mode: the review itself is the output. Fall back to the parsed
-	// fields only when the model skipped the prose (legacy strict-block runs).
-	if prose != "" {
-		fmt.Println(prose)
-		if note != "" {
-			fmt.Printf("\nBottom line: %s\n", note)
-		}
-		if incomplete {
-			return rcErrIncompleteReview
-		}
-		return nil
-	}
-	if note != "" {
-		fmt.Println(note)
-	}
-	if len(risks) == 0 {
-		fmt.Println("No concerns — looks good.")
-	} else {
-		fmt.Printf("\n%d concern(s):\n", len(risks))
-		for _, r := range risks {
-			fmt.Printf("  • %s\n", r)
-		}
-	}
-	fmt.Printf("\nIntent match: %s\n", f.Intent.Match)
+	// Text mode: the review itself is the output.
+	rcWriteTextReview(os.Stdout, rcTextReview{
+		Prose:       prose,
+		Note:        note,
+		Risks:       risks,
+		IntentMatch: string(f.Intent.Match),
+		TestSection: rcTestSectionOf(inc),
+	})
 	if incomplete {
 		return rcErrIncompleteReview
 	}
@@ -1024,7 +1063,7 @@ func rcRepoHeader(repo string) string {
 // focus, when not nil, is a re-review's files to read again
 // (review_commit_rescope.go): the turn budget and the coverage gate are sized
 // to it rather than to every changed file.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult) (string, *rcIncomplete, error) {
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1232,6 +1271,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// Specialist finders review beside both, each with one focus
 	// (review_commit_specialists.go); off unless a stage names a model.
 	specialists := rcStartSpecialists(ctx, publicationCtx, opts, prov)
+	// The test-review lane reads the tests beside them, on its own path: its
+	// findings never join the draft (review_commit_testlane.go). Nil, and so
+	// inert, unless the repository's rules turn it on. A re-review of code
+	// that has not changed has no tests to read again.
+	if !recheck {
+		testLane.start(ctx, publicationCtx, opts)
+	}
+	defer testLane.stop()
 
 	started := time.Now()
 	runMain := func(ctx context.Context, o agent.Options) (*agent.Result, error) {
@@ -1542,6 +1589,15 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		return "", inc, nil
 	}
 	inc.SweepOnly = sweepOnly
+	// The test lane's record, assembled once the defect review has settled
+	// what it publishes: a point the defect review already makes appears
+	// once, as the defect.
+	var publishedDefects []rcAllegationResult
+	if inc.Challenge != nil {
+		publishedDefects = inc.Challenge.Allegations
+	}
+	sameAsDefect := testLane.sameAsDefectAsk(publicationCtx, prov)
+	inc.Tests = testLane.finish(rcTestLaneGrace, publishedDefects, sameAsDefect)
 	final := rcPutEarlierTags(raw, earlier)
 	if prior != nil {
 		inc.Earlier = rcEarlierStatuses(prior, earlierClaims, final, inc.Challenge, earlier, priorChanged, priorKnown)
@@ -1909,6 +1965,25 @@ type rcIncomplete struct {
 	// proposals were checked and some held up: its findings are real, and the
 	// review is still unfinished.
 	SweepOnly bool
+	// Tests is the test-review lane's record (review_commit_testlane.go),
+	// nil when the lane is off.
+	Tests *rcTestLaneReview
+}
+
+// rcTestsOf is the test lane's record a bundle carries, nil for none.
+func rcTestsOf(inc *rcIncomplete) *rcTestLaneReview {
+	if inc == nil {
+		return nil
+	}
+	return inc.Tests
+}
+
+// rcTestSectionOf is the review's "Tests" section, "" for none.
+func rcTestSectionOf(inc *rcIncomplete) string {
+	if tests := rcTestsOf(inc); tests != nil {
+		return tests.Section
+	}
+	return ""
 }
 
 // rcEarlierOf is the earlier-point statuses a bundle carries: none from a
