@@ -44,7 +44,7 @@ func rcFinderConclusionStages() []string {
 // rcCostStages is every label a review's model calls carry. The server
 // accepts 1 to 40 characters of [a-z0-9_]; anything else is stored blank.
 var rcCostStages = append(append(append([]string(nil), rcProfileStages...),
-	rcCostStageCoverageGate, rcCostStageGroup, rcCostStageDescription),
+	rcCostStageCoverageGate, rcCostStageGroup, rcCostStageDescription, rcCostStageIssueCriteria),
 	rcFinderConclusionStages()...)
 
 type rcStageKey struct{}

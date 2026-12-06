@@ -561,6 +561,18 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "  description: off (turn on with description: on in %s, or the repository's setting)\n", rcRulesPath)
 	}
 
+	// The issues the pull request is linked to, judged beside the review
+	// (review_commit_issues.go). Nil without KAI_LINKED_ISSUES, and then
+	// nothing below is called.
+	var collectIssueCriteria func(time.Duration) *rcIssueCriteriaReport
+	if linkedIssues := rcLinkedIssuesFromEnv(); linkedIssues != nil && !fast && !reviewCommitLocal {
+		issueJudgeModel := rcStageModel(rcStageIntent, model)
+		fmt.Fprintf(os.Stderr, "  issue criteria: %d linked issue(s), %d review criterion(s) to judge (model %s)\n",
+			len(linkedIssues.Issues), rcReviewCriteriaCount(linkedIssues), issueJudgeModel)
+		issueJudgeAsk := rcIssueJudgeAsk(prov, issueJudgeModel, rcStageEffort(rcStageIntent))
+		collectIssueCriteria = rcStartIssueCriteria(ctx, linkedIssues, diff, issueJudgeAsk, os.Stderr)
+	}
+
 	mode := "review-commit --deep"
 	if fast {
 		mode = "review-commit (fast)"
@@ -689,6 +701,22 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		challenge = nil
 	}
 
+	// What the review found for the linked issues' criteria, and the evidence
+	// for it sent to the control plane. An unfinished review settles nothing,
+	// so it reports and sends none; a failed post is logged and the review
+	// carries on.
+	var issueCriteria *rcIssueCriteriaReport
+	switch {
+	case collectIssueCriteria == nil:
+	case incomplete:
+		fmt.Fprintf(os.Stderr, "  issue criteria: left out, the review did not finish\n")
+	default:
+		issueCriteria = collectIssueCriteria(90 * time.Second)
+	}
+	if issueCriteria != nil {
+		rcSendIssueEvidenceFromJob(ctx, issueCriteria, hash, reviewCommitBase, os.Stderr)
+	}
+
 	from := rcShort(rcParentHash(hash))
 	if reviewCommitBase != "" {
 		if b, e := exec.Command("git", "rev-parse", reviewCommitBase).Output(); e == nil {
@@ -751,6 +779,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		// to stderr so a CI log shows the actual review, not just a blob.
 		if prose != "" {
 			fmt.Fprintf(os.Stderr, "\n%s\n\n", prose)
+		}
+		if issueCriteria != nil {
+			fmt.Fprintf(os.Stderr, "%s\n", issueCriteria.Section)
 		}
 		// Carry the prose review inside the bundle as a "review" field. The
 		// server stores the bundle verbatim (json.RawMessage), so the field
@@ -844,7 +875,13 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// it was allowed, what it spent and what it compared against
 			// (review_local.go).
 			Local *rcLocalReport `json:"local,omitempty"`
-		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), rcActiveDescriptionSetting(), run, partial, partialReasons, rcLocalRun.report()}, "", "  ")
+			// IssueCriteria is what the review found for the criteria of the
+			// issues the pull request is linked to, with its "Issue criteria"
+			// section and what became of the evidence post
+			// (review_commit_issues.go). Present only when the job sent
+			// KAI_LINKED_ISSUES and the review finished.
+			IssueCriteria *rcIssueCriteriaReport `json:"issueCriteria,omitempty"`
+		}{f, prose, depth, incomplete, rcCoverageOf(inc), challenge, reason, rcEarlierOf(inc, incomplete), description, rcActiveDetail(), rcActiveDescriptionSetting(), run, partial, partialReasons, rcLocalRun.report(), issueCriteria}, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshaling finding: %w", err)
 		}
@@ -864,6 +901,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Println(prose)
 		if note != "" {
 			fmt.Printf("\nBottom line: %s\n", note)
+		}
+		if issueCriteria != nil {
+			fmt.Printf("\n%s", issueCriteria.Section)
 		}
 		if incomplete {
 			return rcErrIncompleteReview
