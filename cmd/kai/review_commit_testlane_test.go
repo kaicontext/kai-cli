@@ -694,16 +694,29 @@ func TestReviewWithTheTestsPackPublishesTestFindingsApartFromDefects(t *testing.
 	}
 }
 
-// The pack on and no model named: nothing but the skip check runs.
-func TestReviewWithTheTestsPackAndNoFinderModelMakesNoLaneCall(t *testing.T) {
-	bundle, fake := rcTestLaneReviewRun(t, "rules: [tests]\n", nil)
+// The pack on and the finder turned off: nothing but the skip check runs.
+func TestReviewWithTheTestsPackAndTheFinderOffMakesNoLaneCall(t *testing.T) {
+	bundle, fake := rcTestLaneReviewRun(t, "rules: [tests]\n", map[string]string{"KAI_SPEC_TESTS_MODEL": "off"})
 	if finder, check := rcTestLaneSteps(fake); finder+check != 0 {
-		t.Errorf("%d finder and %d check call(s) with no model named", finder, check)
+		t.Errorf("%d finder and %d check call(s) with the finder off", finder, check)
 	}
 	if bundle.Tests == nil || bundle.Tests.Finder != rcTestFinderOff {
 		t.Errorf("tests record = %+v, want one that says the finder is off", bundle.Tests)
 	}
 	if recorded := bundle.Run.Stages[rcStageSpecTests]; recorded == nil || recorded.Status != rcRunOff {
 		t.Errorf("run record for %s = %+v, want off", rcStageSpecTests, recorded)
+	}
+}
+
+// The pack on and nothing else set: the finder runs on its default model, so
+// a repository gets the lane by listing the pack alone.
+func TestReviewWithTheTestsPackAloneRunsTheFinderOnItsDefault(t *testing.T) {
+	bundle, fake := rcTestLaneReviewRun(t, "rules: [tests]\n", nil)
+	if finder, _ := rcTestLaneSteps(fake); finder != 1 {
+		t.Errorf("%d finder call(s), want 1", finder)
+	}
+	wantModel := rcEnsembleDefaults[rcStageSpecTests].model
+	if recorded := bundle.Run.Stages[rcStageSpecTests]; recorded == nil || recorded.Model != wantModel || wantModel == rcEffortOff {
+		t.Errorf("run record for %s = %+v, want it run on the default %q", rcStageSpecTests, recorded, wantModel)
 	}
 }

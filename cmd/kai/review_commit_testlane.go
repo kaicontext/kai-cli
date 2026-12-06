@@ -334,8 +334,8 @@ func (lane *rcTestLane) start(finderCtx, checkCtx context.Context, reviewOpts ag
 		lane.outcome <- rcTestLaneOutcome{finder: rcTestFinderSkipped, note: "the change touches only documentation or generated files"}
 		return
 	case lane.config.FinderModel == "" || lane.config.RunAgent == nil:
-		fmt.Fprintf(os.Stderr, "  test review: stage %s names no model — reporting skipped tests only (set it in the review profile or KAI_SPEC_TESTS_MODEL)\n", rcStageSpecTests)
-		lane.outcome <- rcTestLaneOutcome{finder: rcTestFinderOff, note: "stage " + rcStageSpecTests + " names no model"}
+		fmt.Fprintf(os.Stderr, "  test review: stage %s is off — reporting skipped tests only (the review profile or KAI_SPEC_TESTS_MODEL turned it off)\n", rcStageSpecTests)
+		lane.outcome <- rcTestLaneOutcome{finder: rcTestFinderOff, note: "stage " + rcStageSpecTests + " is off"}
 		return
 	}
 	finderCtx, cancelFinder := context.WithCancel(finderCtx)
