@@ -200,35 +200,81 @@ var (
 	rcTestSectionHead = regexp.MustCompile(`(?i)^(CLAIMS|FINDINGS):\s*(.*)$`)
 )
 
+// rcTestFinderAnswerLimit caps how much of the finder's answer the record
+// keeps, in characters.
+const rcTestFinderAnswerLimit = 4000
+
+// rcTestFinderAnswer is the finder's answer as read. problem is "" for an
+// answer in the asked form, and otherwise says what was wrong with it: such
+// an answer is a finder that did not finish, never one that found nothing.
+// block is what the record keeps of the answer, so a failed read can be told
+// from an empty answer afterwards.
+type rcTestFinderAnswer struct {
+	claims  []rcTestClaim
+	bullets []string
+	problem string
+	block   string
+}
+
+// rcTestAnswerTail is the last limit characters of text.
+func rcTestAnswerTail(text string, limit int) string {
+	characters := []rune(strings.TrimSpace(text))
+	if len(characters) <= limit {
+		return string(characters)
+	}
+	return "…" + string(characters[len(characters)-limit+1:])
+}
+
 // rcParseTestFinderOutput reads the finder's answer: its claims, and its
-// FINDINGS bullets as written. answered is false when the block is missing,
-// which is a finder that did not finish, not one that found nothing.
-func rcParseTestFinderOutput(text string) (claims []rcTestClaim, bullets []string, answered bool) {
+// FINDINGS bullets as written. The brief asks for a FINDINGS list always
+// ("FINDINGS: none" when there is nothing), so a block without one, or one
+// whose findings are not bullets, is reported as a problem and not read as
+// "nothing to report": the first real runs of the lane (kai-engine#58) had a
+// finder answer with no claims and no findings on a commit where two other
+// runs listed six claims, and nothing in the record said which it was.
+func rcParseTestFinderOutput(text string) rcTestFinderAnswer {
 	markerAt := strings.LastIndex(text, rcTestFinderMarker)
 	if markerAt < 0 {
-		return nil, nil, false
+		return rcTestFinderAnswer{problem: "the finder ended without an answer", block: rcTestAnswerTail(text, rcTestFinderAnswerLimit)}
 	}
-	section := ""
+	answer := rcTestFinderAnswer{block: rcClip(strings.TrimSpace(text[markerAt:]), rcTestFinderAnswerLimit)}
+	section, sawFindings, unreadFindingLines := "", false, 0
 	for _, line := range strings.Split(text[markerAt+len(rcTestFinderMarker):], "\n") {
 		line = strings.TrimSpace(line)
 		if head := rcTestSectionHead.FindStringSubmatch(line); head != nil {
 			section = strings.ToUpper(head[1])
+			inline := strings.TrimSpace(head[2])
+			if section == "FINDINGS" {
+				sawFindings = true
+				if !rcTestNoneRe.MatchString(inline) {
+					unreadFindingLines++
+				}
+			}
 			continue
 		}
 		item, isBullet := strings.CutPrefix(line, "- ")
 		if !isBullet || strings.TrimSpace(item) == "" {
+			if section == "FINDINGS" && !rcTestNoneRe.MatchString(line) {
+				unreadFindingLines++
+			}
 			continue
 		}
 		switch section {
 		case "CLAIMS":
 			if claim, ok := rcParseTestClaim(item); ok {
-				claims = append(claims, claim)
+				answer.claims = append(answer.claims, claim)
 			}
 		case "FINDINGS":
-			bullets = append(bullets, strings.TrimSpace(item))
+			answer.bullets = append(answer.bullets, strings.TrimSpace(item))
 		}
 	}
-	return claims, bullets, true
+	switch {
+	case !sawFindings:
+		answer.problem = "the finder's answer has no FINDINGS list"
+	case len(answer.bullets) == 0 && unreadFindingLines > 0:
+		answer.problem = "the finder's findings are not in the form asked for"
+	}
+	return answer
 }
 
 // rcParseTestClaim reads "<claim> | test: path:line" or "| test: none". A

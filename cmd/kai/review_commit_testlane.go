@@ -139,6 +139,11 @@ type rcTestLaneReview struct {
 	// stage), skipped (nothing in the change for it to read) or failed.
 	Finder string `json:"finder"`
 	Note   string `json:"note,omitempty"`
+	// FinderAnswer is the finder's answer block as it wrote it (its last
+	// words when it wrote no block), capped at rcTestFinderAnswerLimit
+	// characters: what tells a finder that found nothing from one whose
+	// answer could not be read.
+	FinderAnswer string `json:"finderAnswer,omitempty"`
 	// ClaimsAvailable is false when the author wrote too little to state a
 	// behaviour; the spec question is then skipped and Claims is empty.
 	ClaimsAvailable bool            `json:"claimsAvailable"`
@@ -191,6 +196,8 @@ type rcTestLaneOutcome struct {
 	findings []rcTestFinding
 	proposed int
 	dropped  int
+	// finderAnswer is the finder's answer block as it wrote it, capped.
+	finderAnswer string
 }
 
 // rcTestLane is one review's test lane. A nil lane is a lane that is off:
@@ -330,18 +337,19 @@ func (lane *rcTestLane) run(finderCtx, checkCtx context.Context, reviewOpts agen
 	if finderResult != nil {
 		finderText = finderResult.FinalText
 	}
-	claims, bullets, answered := rcParseTestFinderOutput(finderText)
-	if !answered {
-		fmt.Fprintf(os.Stderr, "  test review: finder ended without a %s block after %s\n", rcTestFinderMarker, time.Since(started).Round(time.Second))
-		return rcTestLaneOutcome{finder: rcTestFinderFailed, note: "the finder ended without an answer"}
+	finderAnswer := rcParseTestFinderOutput(finderText)
+	if finderAnswer.problem != "" {
+		fmt.Fprintf(os.Stderr, "  test review: %s, after %s — nothing from the finder is published; its answer is in the record\n", finderAnswer.problem, time.Since(started).Round(time.Second))
+		return rcTestLaneOutcome{finder: rcTestFinderFailed, note: finderAnswer.problem, finderAnswer: finderAnswer.block}
 	}
+	claims, bullets := finderAnswer.claims, finderAnswer.bullets
 	if !lane.config.ClaimsAvailable {
 		claims = nil
 	}
 	findings, dropped := rcTestContractFilter(bullets)
 	fmt.Fprintf(os.Stderr, "  test review: finder listed %d claim(s) and proposed %d finding(s), %d dropped for lack of a subject, test location or counterexample, in %s\n",
 		len(claims), len(bullets), dropped, time.Since(started).Round(time.Second))
-	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, claims: claims, findings: findings, proposed: len(bullets), dropped: dropped}
+	outcome := rcTestLaneOutcome{finder: rcTestFinderRan, claims: claims, findings: findings, proposed: len(bullets), dropped: dropped, finderAnswer: finderAnswer.block}
 	if len(findings) == 0 {
 		return outcome
 	}

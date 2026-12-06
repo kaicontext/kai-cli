@@ -34,10 +34,11 @@ const rcFakeTestCheckAnswer = rcTestCheckMarker + `
 const rcTestQtyBullet = "[too-little] qty > 50 is new and nothing tests 50. | subject: pricing/discount.go:14 | test: pricing/discount_test.go:22 | counterexample: qty >= 50 passes the tests, which use 10 and 100"
 
 func TestTestFinderOutputListsEachClaimWithItsTestOrNone(t *testing.T) {
-	claims, bullets, answered := rcParseTestFinderOutput(rcFakeTestFinderAnswer)
-	if !answered {
-		t.Fatal("an answer with the marker was read as no answer")
+	finderAnswer := rcParseTestFinderOutput(rcFakeTestFinderAnswer)
+	if finderAnswer.problem != "" {
+		t.Fatalf("an answer in the asked form was read as a problem: %s", finderAnswer.problem)
 	}
+	claims, bullets := finderAnswer.claims, finderAnswer.bullets
 	if len(claims) != 3 {
 		t.Fatalf("claims = %+v, want three", claims)
 	}
@@ -53,12 +54,53 @@ func TestTestFinderOutputListsEachClaimWithItsTestOrNone(t *testing.T) {
 }
 
 func TestTestFinderOutputWithoutItsBlockIsNoAnswer(t *testing.T) {
-	if _, _, answered := rcParseTestFinderOutput("I ran out of turns reading the tests."); answered {
-		t.Error("prose with no block was read as an answer with no findings")
+	noBlock := rcParseTestFinderOutput("I ran out of turns reading the tests.")
+	if noBlock.problem == "" || !strings.Contains(noBlock.block, "ran out of turns") {
+		t.Errorf("prose with no block: problem %q, kept %q, want a problem and the prose kept", noBlock.problem, noBlock.block)
 	}
-	claims, bullets, answered := rcParseTestFinderOutput(rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS: none\n")
-	if !answered || len(claims) != 0 || len(bullets) != 0 {
-		t.Errorf("an empty answer: answered=%v claims=%v bullets=%v, want answered and empty", answered, claims, bullets)
+	nothingFound := rcParseTestFinderOutput(rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS: none\n")
+	if nothingFound.problem != "" || len(nothingFound.claims) != 0 || len(nothingFound.bullets) != 0 {
+		t.Errorf("an empty answer = %+v, want no problem, no claims, no findings", nothingFound)
+	}
+	if !strings.Contains(nothingFound.block, "FINDINGS: none") {
+		t.Errorf("kept answer = %q, want the block as written", nothingFound.block)
+	}
+}
+
+// An answer block that says nothing about findings, or writes them in a form
+// the lane cannot read, is a finder that did not finish, not one that found
+// nothing.
+func TestAnAnswerBlockTheLaneCannotReadIsAProblem(t *testing.T) {
+	for name, answerText := range map[string]string{
+		"marker only":       rcTestFinderMarker + "\n",
+		"claims only":       rcTestFinderMarker + "\nCLAIMS:\n- totals include tax | test: none\n",
+		"numbered findings": rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS:\n1. " + rcTestQtyBullet + "\n",
+		"findings inline":   rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS: " + rcTestQtyBullet + "\n",
+	} {
+		if finderAnswer := rcParseTestFinderOutput(answerText); finderAnswer.problem == "" {
+			t.Errorf("%s: read as an answer with %d finding(s) and no problem", name, len(finderAnswer.bullets))
+		}
+	}
+	wrapped := rcParseTestFinderOutput(rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS:\n- " + rcTestQtyBullet + "\n  and a second line of the same bullet\n")
+	if wrapped.problem != "" || len(wrapped.bullets) != 1 {
+		t.Errorf("a wrapped bullet = %+v, want one finding and no problem", wrapped)
+	}
+	long := rcParseTestFinderOutput(strings.Repeat("x", 3*rcTestFinderAnswerLimit))
+	if kept := len([]rune(long.block)); kept > rcTestFinderAnswerLimit {
+		t.Errorf("kept %d characters of an answer with no block, want at most %d", kept, rcTestFinderAnswerLimit)
+	}
+}
+
+func TestTheRecordKeepsTheFindersAnswer(t *testing.T) {
+	unreadable := &rcTestScriptedAgents{answers: map[string]string{rcStageSpecTests: rcTestFinderMarker + "\nCLAIMS: none\n"}}
+	failed := rcTestRunLane(t, unreadable, rcTestLaneConfig{ClaimsAvailable: true, ChangedPaths: []string{"calc/calc.go"}}, nil)
+	if failed.Finder != rcTestFinderFailed || failed.Note == "" || !strings.Contains(failed.FinderAnswer, "CLAIMS: none") || failed.Counts.Published != 0 {
+		t.Errorf("unreadable answer: finder %q note %q answer %q counts %+v", failed.Finder, failed.Note, failed.FinderAnswer, failed.Counts)
+	}
+	nothing := &rcTestScriptedAgents{answers: map[string]string{rcStageSpecTests: rcTestFinderMarker + "\nCLAIMS: none\nFINDINGS: none\n"}}
+	ran := rcTestRunLane(t, nothing, rcTestLaneConfig{ClaimsAvailable: true, ChangedPaths: []string{"calc/calc.go"}}, nil)
+	if ran.Finder != rcTestFinderRan || ran.Note != "" || !strings.Contains(ran.FinderAnswer, "FINDINGS: none") {
+		t.Errorf("empty answer: finder %q note %q answer %q, want ran with the answer kept", ran.Finder, ran.Note, ran.FinderAnswer)
 	}
 }
 

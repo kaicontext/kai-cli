@@ -236,6 +236,7 @@ func rcAssembleTestReview(outcome rcTestLaneOutcome, skipped []rcTestFinding, de
 	record := &rcTestLaneReview{
 		Finder:          outcome.finder,
 		Note:            outcome.note,
+		FinderAnswer:    outcome.finderAnswer,
 		ClaimsAvailable: claimsAvailable,
 		Claims:          append([]rcTestClaim{}, outcome.claims...),
 		Findings:        append([]rcTestFinding{}, outcome.findings...),
