@@ -791,3 +791,79 @@ func TestALaneWithNoCheckModelDoesNotRunTheFinder(t *testing.T) {
 		t.Errorf("record finder %q note %q, want off with a note naming %s", record.Finder, record.Note, rcStageTestCheck)
 	}
 }
+
+// Under a profile that names no model for the finder's stage, the finder
+// stays inside the profile's models: on its default when the profile uses
+// that model, otherwise on the profile's main model.
+func TestTheFinderStaysInsideTheProfilesModels(t *testing.T) {
+	finderDefault := rcEnsembleDefaults[rcStageSpecTests].model
+	openSet := &rcReviewProfile{Stages: map[string]rcStageSetting{
+		rcStageMain:     {Model: "z-ai/glm-5.2"},
+		rcStageSweep:    {Model: "deepseek/deepseek-v4-flash"},
+		rcStageHumanize: {Model: rcEffortOff},
+	}}
+	closedSet := &rcReviewProfile{Stages: map[string]rcStageSetting{
+		rcStageMain:     {Model: "anthropic/claude-opus-5"},
+		rcStageHumanize: {Model: finderDefault},
+	}}
+	namedSet := &rcReviewProfile{Stages: map[string]rcStageSetting{
+		rcStageMain:      {Model: "z-ai/glm-5.2"},
+		rcStageSpecTests: {Model: "some/finder-model"},
+	}}
+	for _, testCase := range []struct {
+		name     string
+		profile  *rcReviewProfile
+		jobModel string
+		resolved string
+		want     string
+	}{
+		{"no profile keeps the default", nil, "", finderDefault, finderDefault},
+		{"a profile without the default moves the finder to its main model", openSet, "", finderDefault, "z-ai/glm-5.2"},
+		{"a profile that uses the default keeps it", closedSet, "", finderDefault, finderDefault},
+		{"a profile that names the stage is obeyed", namedSet, "", "some/finder-model", "some/finder-model"},
+		{"the job's own choice is obeyed", openSet, "some/job-model", "some/job-model", "some/job-model"},
+		{"a finder that is off stays off", openSet, "", "", ""},
+	} {
+		if got := rcTestFinderModel(testCase.profile, testCase.jobModel, testCase.resolved); got != testCase.want {
+			t.Errorf("%s: finder model %q, want %q", testCase.name, got, testCase.want)
+		}
+	}
+}
+
+// A whole review under a profile whose models do not include the finder's
+// default: no call leaves the profile's models.
+func TestReviewUnderAProfileCallsNoModelOutsideIt(t *testing.T) {
+	oldRules := rcActiveRules
+	t.Cleanup(func() { rcActiveRules = oldRules })
+	fake := newRcFakeModelServer(t, rcFakeScenario{})
+	fake.root = rcFakeRepo(t)
+	const setModel = "z-ai/glm-5.2"
+	rcFakeReviewEnv(t, fake, setModel, map[string]string{rcStageMain: setModel, rcStageSweep: setModel, rcStageFactcheck: setModel})
+	rulesPath := filepath.Join(t.TempDir(), "kai-review.yaml")
+	if err := os.WriteFile(rulesPath, []byte("rules: [tests]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAI_REVIEW_RULES", rulesPath)
+	out, err := rcFakeRunReview(t)
+	if err != nil {
+		t.Fatalf("review: %v", err)
+	}
+	var bundle rcTestLaneBundle
+	if err := json.Unmarshal([]byte(out), &bundle); err != nil {
+		t.Fatalf("bundle: %v\n%s", err, out)
+	}
+	if finder, _ := rcTestLaneSteps(fake); finder != 1 {
+		t.Fatalf("%d finder call(s), want 1", finder)
+	}
+	for _, stage := range []string{rcStageSpecTests, rcStageTestCheck} {
+		if recorded := bundle.Run.Stages[stage]; recorded == nil || recorded.Model != setModel {
+			t.Errorf("run record for %s = %+v, want model %s", stage, recorded, setModel)
+		}
+	}
+	finderDefault := rcEnsembleDefaults[rcStageSpecTests].model
+	for _, call := range fake.Calls() {
+		if call.Step == rcFakeTestFinder && strings.EqualFold(call.Model, finderDefault) {
+			t.Errorf("the finder called %s, which the profile does not hold", call.Model)
+		}
+	}
+}
