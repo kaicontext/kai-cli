@@ -55,6 +55,8 @@ const (
 	rcFakeGroup       = "group"
 	rcFakeHumanize    = "humanize"
 	rcFakeSummary     = "summary"
+	rcFakeTestFinder  = "testfinder"
+	rcFakeTestCheck   = "testcheck"
 	rcFakeUnknown     = "unknown"
 )
 
@@ -96,6 +98,10 @@ type rcFakeScenario struct {
 	// Review, when set, is the review every finder agent, conclusion and fast
 	// draft writes, in place of rcFakeReview.
 	Review string
+	// TestFinder and TestCheck are the test lane's agents' whole answers;
+	// empty is rcFakeTestFinderAnswer and rcFakeTestCheckAnswer.
+	TestFinder string
+	TestCheck  string
 	// Fault decides each request's fault; nil is none.
 	Fault func(step, model string, rng *rand.Rand) string
 	// Summarise reports nearly full context windows on agent turns, so the
@@ -208,6 +214,10 @@ func (f *rcFakeModelServer) classify(req *rcFakeRequest) string {
 		return rcFakeGroup
 	case strings.Contains(system, rcFakePrefix(rcHumanizeSystem)):
 		return rcFakeHumanize
+	case strings.Contains(system, rcFakePrefix(rcTestFinderSystem)):
+		return rcFakeTestFinder
+	case strings.Contains(system, rcFakePrefix(rcTestCheckSystem)):
+		return rcFakeTestCheck
 	case strings.Contains(system, rcFakePrefix(rcReviewSystem)) && len(req.Tools) > 0:
 		return rcFakeAgent
 	case strings.Contains(system, rcFakePrefix(rcReviewSystem)):
@@ -317,6 +327,16 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		}
 		b, _ := json.Marshal(map[string]any{"findings": found})
 		return string(b), nil
+	case rcFakeTestFinder:
+		if f.scenario.TestFinder != "" {
+			return f.scenario.TestFinder, nil
+		}
+		return rcFakeTestFinderAnswer, nil
+	case rcFakeTestCheck:
+		if f.scenario.TestCheck != "" {
+			return f.scenario.TestCheck, nil
+		}
+		return rcFakeTestCheckAnswer, nil
 	case rcFakeAgent:
 		files := []string{rcFakeBugFile, "calc/total.go"}
 		behaviour := f.scenario.Main
@@ -569,6 +589,11 @@ func rcFakeReviewEnv(t *testing.T, f *rcFakeModelServer, model string, profile m
 		"KAI_PRIOR_REVIEW", "KAI_REVIEW_FETCH_PRIOR", "KAI_REVIEW_RESCOPE", "KAI_REVIEW_RULES"} {
 		t.Setenv(k, "")
 	}
+	// The pull request description is opt-in (rcDescriptionEnabled). These
+	// reviews run with it on, as before it was, so the parity recording and
+	// the fault matrix still cover its call; a test of the default sets it
+	// back to "".
+	t.Setenv("KAI_REVIEW_DESCRIPTION", "on")
 	if profile != nil {
 		stages := map[string]any{}
 		for st, m := range profile {

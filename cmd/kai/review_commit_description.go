@@ -3,10 +3,17 @@ package main
 // review_commit_description.go — the pull request description a person would
 // write.
 //
-// kai-server puts a "Kai context" section at the end of a pull request's
-// description, and what belongs there is what the change is about: the
-// summary and the list of changes an author writes when they open the PR. Not
-// the review's status, coverage or opinions — those live in the review.
+// When a repository or org turns it on, kai-server puts a "Kai context"
+// section at the end of a pull request's description, and what belongs there
+// is what the change is about: the summary and the list of changes an author
+// writes when they open the PR. Not the review's status, coverage or opinions
+// — those live in the review.
+//
+// It is opt-in and off by default (authors found an unasked-for section in
+// their own description intrusive): .kai-review.yaml's description: on|off
+// decides when it is set, else KAI_REVIEW_DESCRIPTION=on from the org or
+// repository setting (rcDescriptionEnabled). Off, the call below is never
+// made.
 //
 // It is written from what the author's own description is written from: the
 // commits, whatever the author already said, and the diff. It does not need

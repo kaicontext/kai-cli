@@ -86,7 +86,7 @@ func TestParseProfileRejectsWhatItCannotHonor(t *testing.T) {
 }
 
 // An effort that would be dropped is refused on the model each stage resolves
-// to, wherever that model came from: the file, main (intent, conclusion), or
+// to, wherever that model came from: the file, main (conclusion), or
 // the job's fallback for a stage the file gives only an effort.
 func TestProfileEffortOnABareClaudeModelIsRefused(t *testing.T) {
 	clearReviewEnv(t)

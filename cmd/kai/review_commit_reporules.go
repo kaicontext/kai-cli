@@ -21,11 +21,19 @@ package main
 //     score, short or full. Carried in the finding bundle; kai-server prefers
 //     it to the repository's Atlas setting, since this file is versioned with
 //     the code;
-//   - rules: rule packs from rcRulePacks. They are checked and recorded now
-//     but NOT handed to the finders yet: the fact-check and the selection step
-//     publish defects only, so a design or test-quality finding would be
-//     drafted and then dropped, spending review time for nothing. They take
-//     effect with the rule-finding lane that publishes them separately.
+//   - description: whether the review writes the pull request description a
+//     person would write (review_commit_description.go), which kai-server
+//     adds to the pull request's body — on or off (true/false and yes/no
+//     too).
+//     Unset, the org or repository setting decides (KAI_REVIEW_DESCRIPTION),
+//     and with neither it is off. Carried in the finding bundle as
+//     description_setting, for kai-server to prefer it to that setting;
+//   - rules: rule packs from rcRulePacks. The tests pack turns on the
+//     test-review lane, which publishes its findings apart from defects
+//     (review_commit_testlane.go). The others are checked and recorded but
+//     NOT applied yet: the fact-check and the selection step publish defects
+//     only, so a design finding would be drafted and then dropped, spending
+//     review time for nothing. Each takes effect with a lane of its own.
 //
 // A broken file never fails or silently changes the review: it is reported,
 // and the review runs as it would without one.
@@ -68,6 +76,13 @@ var rcRulePacks = map[string]string{
 	"docs":          "missing or misleading documentation that a caller or maintainer needs to use or change the code",
 }
 
+// rcRulePacksApplied are the packs the review acts on. The rest are checked
+// and recorded until a lane publishes their kind of finding.
+var rcRulePacksApplied = map[string]bool{
+	// The test-review lane (review_commit_testlane.go).
+	rcRulePackTests: true,
+}
+
 func rcRulePackNames() []string {
 	names := make([]string, 0, len(rcRulePacks))
 	for n := range rcRulePacks {
@@ -90,6 +105,9 @@ type rcRepoRules struct {
 	Instructions   string
 	// Detail is the review detail level, "" when the file does not set one.
 	Detail string
+	// Description is "on" or "off" for the pull request description, ""
+	// when the file does not set it.
+	Description string
 }
 
 // rcActiveDetail is the active rules' detail level, "" for none.
@@ -98,6 +116,40 @@ func rcActiveDetail() string {
 		return ""
 	}
 	return rcActiveRules.Detail
+}
+
+// rcActiveDescriptionSetting is the active rules' description setting, "on",
+// "off" or "" for none.
+func rcActiveDescriptionSetting() string {
+	if rcActiveRules == nil {
+		return ""
+	}
+	return rcActiveRules.Description
+}
+
+// rcParseDescriptionSetting normalizes a description value to "on" or "off".
+// YAML 1.2 reads on, off, yes and no as strings and true and false as
+// booleans; a maintainer may write any of them, in any case.
+func rcParseDescriptionSetting(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "true", "yes":
+		return "on", true
+	case "off", "false", "no":
+		return "off", true
+	}
+	return "", false
+}
+
+// rcDescriptionEnabled decides whether the review writes the pull request
+// description: the rules file's setting when it has one, else the org or
+// repository setting kai-server sends (KAI_REVIEW_DESCRIPTION, on or off).
+// Off by default: a description nobody turned on is a section on the pull
+// request the author did not ask for.
+func rcDescriptionEnabled(fileSetting, env string) bool {
+	if fileSetting != "" {
+		return fileSetting == "on"
+	}
+	return strings.TrimSpace(env) == "on"
 }
 
 // rcActiveRules are the rules this review runs under, nil for none. Set once,
@@ -113,6 +165,7 @@ func rcParseRules(data []byte, source string) (*rcRepoRules, error) {
 		SensitivePaths []string `yaml:"sensitive_paths"`
 		Instructions   string   `yaml:"instructions"`
 		Detail         string   `yaml:"detail"`
+		Description    string   `yaml:"description"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -129,6 +182,13 @@ func rcParseRules(data []byte, source string) (*rcRepoRules, error) {
 			return nil, fmt.Errorf("review rules %s: detail %q must be one of %s", source, f.Detail, strings.Join(rcReviewDetails, ", "))
 		}
 		r.Detail = d
+	}
+	if strings.TrimSpace(f.Description) != "" {
+		d, ok := rcParseDescriptionSetting(f.Description)
+		if !ok {
+			return nil, fmt.Errorf("review rules %s: description %q must be on or off (or true, false, yes, no)", source, f.Description)
+		}
+		r.Description = d
 	}
 	if len(r.Instructions) > rcRulesMaxInstructionBytes {
 		return nil, fmt.Errorf("review rules %s: instructions are %d bytes, at most %d", source, len(r.Instructions), rcRulesMaxInstructionBytes)
@@ -212,11 +272,25 @@ func rcDescribeRules() string {
 	if n := len(r.SensitivePaths); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d sensitive path glob(s)", n))
 	}
-	if len(r.Packs) > 0 {
-		parts = append(parts, fmt.Sprintf("rule packs %s recorded, not yet applied", strings.Join(r.Packs, ", ")))
+	var applied, recorded []string
+	for _, pack := range r.Packs {
+		if rcRulePacksApplied[pack] {
+			applied = append(applied, pack)
+		} else {
+			recorded = append(recorded, pack)
+		}
+	}
+	if len(applied) > 0 {
+		parts = append(parts, fmt.Sprintf("rule packs %s on", strings.Join(applied, ", ")))
+	}
+	if len(recorded) > 0 {
+		parts = append(parts, fmt.Sprintf("rule packs %s recorded, not yet applied", strings.Join(recorded, ", ")))
 	}
 	if r.Detail != "" {
 		parts = append(parts, "detail "+r.Detail)
+	}
+	if r.Description != "" {
+		parts = append(parts, "description "+r.Description)
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "empty")

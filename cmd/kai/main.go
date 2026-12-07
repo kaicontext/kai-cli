@@ -5847,8 +5847,12 @@ CREATE INDEX IF NOT EXISTS authorship_file ON authorship_ranges(snapshot_id, fil
 	// ── Step 4: Run first capture to build the semantic graph ──
 	graphProgressBar := newProgressBar("Building semantic graph", 20)
 	graphProgressBar.start()
-	captureErr := runCaptureWithProgress(cmd, []string{"."}, graphProgressBar)
+	captureTimings := &snapshot.CaptureTimings{}
+	captureErr := runCaptureWithProgress(cmd, []string{"."}, graphProgressBar, captureTimings)
 	graphProgressBar.finish(captureErr)
+	// Printed when init returns, after the last progress bar (the push's,
+	// when there is one), so the lines don't break one up.
+	defer reportCaptureTimings(os.Stderr, captureTimings)
 
 	// --no-remote: stop after the local graph build. Skips signup/login,
 	// repo linking, and the automatic push — for users who want kai's
@@ -6785,25 +6789,6 @@ func runSnap(cmd *cobra.Command, args []string) error {
 	return runSnapshot(cmd, args)
 }
 
-// runCapture is the "2-minute value" macro command that performs:
-// 1. Snapshot the directory
-// 2. Analyze symbols
-// 3. Analyze calls (build call graph)
-// This is the recommended starting point for new users.
-// captureTimingEnabled and captureTimingPrint mirror the snapshot
-// package's instrumentation — same KAI_CAPTURE_TIMING=1 gate. We
-// can't import the snapshot package's helper into main.go cleanly,
-// so we duplicate the 8-line pattern. Phase numbers 10+ live here
-// to distinguish them from snapshot.Analyze phases (00-06).
-var captureTimingEnabled = os.Getenv("KAI_CAPTURE_TIMING") == "1"
-
-func captureTimingPrint(phase string, start time.Time) {
-	if !captureTimingEnabled {
-		return
-	}
-	fmt.Fprintf(os.Stderr, "[capture-timing] %-28s %s\n", phase, time.Since(start).Round(time.Millisecond))
-}
-
 // acquireCaptureLock prevents two `kai capture` runs from racing on
 // the same .kai/. Returns a release func to defer on success; on
 // failure returns an error naming the live PID holding the lock so
@@ -6872,20 +6857,23 @@ func acquireCaptureLock(kaiDir string) (func(), error) {
 	return func() { _ = os.Remove(lockPath) }, nil
 }
 
-// processAlive reports whether the given PID is still running.
-// Signal 0 is the standard Unix probe: the kernel does the
-// existence check but delivers no signal. Returns false on errors
-// (no such process, permission denied — which on macOS also means
-// the process is gone for non-root callers since the PID has been
-// reused or freed).
+// runCapture is the "2-minute value" macro command that performs:
+// 1. Snapshot the directory
+// 2. Analyze symbols
+// 3. Analyze calls (build call graph)
+// This is the recommended starting point for new users.
 func runCapture(cmd *cobra.Command, args []string) error {
-	return runCaptureWithProgress(cmd, args, nil)
+	captureTimings := &snapshot.CaptureTimings{}
+	captureErr := runCaptureWithProgress(cmd, args, nil, captureTimings)
+	reportCaptureTimings(os.Stderr, captureTimings)
+	return captureErr
 }
 
 // runCaptureWithProgress is runCapture for kai init: a non-nil
 // graphProgressBar is told how much of the semantic graph build is done as
-// files are parsed.
-func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar *progressBar) (err error) {
+// files are parsed. Each phase of the capture is added to captureTimings
+// as it finishes; the caller prints them once its own output is done.
+func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar *progressBar, captureTimings *snapshot.CaptureTimings) (err error) {
 	te := telemetry.NewEvent("capture")
 	defer func() { finishCommand(te, err) }()
 
@@ -7005,6 +6993,7 @@ func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar 
 		fmt.Fprintf(os.Stderr, "Creating snapshot...")
 	}
 	creator := snapshot.NewCreator(db, matcher)
+	creator.Timings = captureTimings
 	snapshotID, err := creator.CreateSnapshot(capSource)
 	if err != nil {
 		if !initMode {
@@ -7178,7 +7167,7 @@ func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar 
 			te.SetPhase("authorship", time.Since(phaseStart).Milliseconds())
 		}
 	}
-	captureTimingPrint("10-authorship", captureTimingPhaseStart)
+	captureTimings.AddPhase("10-authorship", time.Since(captureTimingPhaseStart))
 	captureTimingPhaseStart = time.Now()
 
 	// Workspace-aware capture: when a workspace is checked out, stage the
@@ -7285,7 +7274,7 @@ func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar 
 		capSummary = computeCaptureSummary(db, baseline, snapshotID, matcher)
 		debugf("Computing changes: done")
 	}
-	captureTimingPrint("11-change-summary", captureTimingPhaseStart)
+	captureTimings.AddPhase("11-change-summary", time.Since(captureTimingPhaseStart))
 	captureTimingPhaseStart = time.Now()
 
 	// Preserve previous snapshot before overwriting snap.latest.
@@ -7402,7 +7391,7 @@ func runCaptureWithProgress(cmd *cobra.Command, args []string, graphProgressBar 
 		os.WriteFile(filepath.Join(dataDir, "message"), []byte(captureMessage), 0644)
 	}
 
-	captureTimingPrint("12-refs+meta", captureTimingPhaseStart)
+	captureTimings.AddPhase("12-refs+meta", time.Since(captureTimingPhaseStart))
 
 	// Summary — quiet by default, verbose for details
 	if !initMode {
