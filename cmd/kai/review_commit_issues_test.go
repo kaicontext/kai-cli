@@ -59,6 +59,21 @@ func TestLinkedIssuesFromEnv(t *testing.T) {
 	}
 }
 
+func TestJudgeMatchesPaddedCriterionKey(t *testing.T) {
+	raw := strings.Replace(rcTestLinkedIssues, `"key":"c1"`, `"key":" c1 "`, 1)
+	linked := rcParseLinkedIssues(raw)
+	if linked == nil {
+		t.Fatal("linked issues did not parse")
+	}
+	report := rcJudgeIssueCriteria(context.Background(), linked, "diff", rcIssueJudgeAgreeingRuns, func(context.Context, string) (string, error) {
+		return `{"answers":[{"issue":12,"key":"c1","answer":"yes","reason":"The diff implements the sum."}]}`, nil
+	})
+	criterion := report.Issues[0].Criteria[0]
+	if criterion.Key != "c1" || criterion.Result != rcEvidenceMet || criterion.Judgments != rcIssueJudgeAgreeingRuns {
+		t.Fatalf("padded key did not resolve to agreeing evidence: %+v", criterion)
+	}
+}
+
 func TestNoLinkedIssuesStartsNothing(t *testing.T) {
 	asked := false
 	ask := func(context.Context, string) (string, error) {
@@ -453,11 +468,15 @@ type rcFakeIssueBundle struct {
 
 // rcFakeLinkedReview runs a whole grounded review of a pull request linked to
 // issue 12, against a control plane answering the evidence post with status.
-func rcFakeLinkedReview(t *testing.T, status int, reply string) (bundle rcFakeIssueBundle, calls []rcFakeCall, posts []string, err error) {
+func rcFakeLinkedReview(t *testing.T, scenario rcFakeScenario, status int, reply string) (bundle rcFakeIssueBundle, calls []rcFakeCall, posts []string, err error) {
 	t.Helper()
-	models := newRcFakeModelServer(t, rcFakeScenario{Main: "review"})
+	models := newRcFakeModelServer(t, scenario)
 	models.root = rcFakeRepo(t)
-	rcFakeReviewEnv(t, models, "z-ai/glm-5.2", nil)
+	set := rcTestSets[0]
+	rcFakeReviewEnv(t, models, set.stages[rcStageMain], set.stages)
+	t.Setenv("KAI_REVIEW_FALLBACK_MODELS", strings.Join(set.backups, ","))
+	t.Setenv("KAI_REVIEW_SUMMARY_MODEL", set.summary)
+	t.Setenv("KAI_REVIEW_PARTIAL", "record")
 	serverURL, _, bodies := rcEvidenceServer(t, status, reply)
 	t.Setenv("KAI_LINKED_ISSUES", rcTestLinkedIssues)
 	t.Setenv("KAILAB_URL", serverURL)
@@ -474,7 +493,7 @@ func rcFakeLinkedReview(t *testing.T, status int, reply string) (bundle rcFakeIs
 }
 
 func TestReviewOfLinkedPullRequestReportsIssueCriteria(t *testing.T) {
-	bundle, calls, posts, err := rcFakeLinkedReview(t, http.StatusOK, `{"results":[
+	bundle, calls, posts, err := rcFakeLinkedReview(t, rcFakeScenario{Main: "review"}, http.StatusOK, `{"results":[
 		{"issue":12,"key":"c1","status":"recorded"},{"issue":12,"key":"c2","status":"recorded"},{"issue":12,"key":"c3","status":"recorded"}]}`)
 	if err != nil {
 		t.Fatalf("review: %v", err)
@@ -519,7 +538,7 @@ func TestReviewOfLinkedPullRequestReportsIssueCriteria(t *testing.T) {
 }
 
 func TestFailedEvidencePostDoesNotFailTheReview(t *testing.T) {
-	bundle, _, posts, err := rcFakeLinkedReview(t, http.StatusInternalServerError, "boom")
+	bundle, _, posts, err := rcFakeLinkedReview(t, rcFakeScenario{Main: "review"}, http.StatusInternalServerError, "boom")
 	if err != nil {
 		t.Fatalf("the review failed because the evidence post did: %v", err)
 	}
@@ -531,5 +550,16 @@ func TestFailedEvidencePostDoesNotFailTheReview(t *testing.T) {
 	}
 	if bundle.IssueCriteria == nil || bundle.IssueCriteria.Evidence == nil || !strings.Contains(bundle.IssueCriteria.Evidence.Error, "500") {
 		t.Errorf("issueCriteria = %+v", bundle.IssueCriteria)
+	}
+}
+
+func TestIncompleteLinkedReviewDoesNotPostIssueEvidence(t *testing.T) {
+	scenario := rcFakeScenario{Main: "prose", Conclusion: "stray"}
+	bundle, _, posts, err := rcFakeLinkedReview(t, scenario, http.StatusOK, `{"results":[]}`)
+	if !errors.Is(err, rcErrIncompleteReview) || !bundle.Incomplete {
+		t.Fatalf("incomplete review: incomplete=%v, error=%v", bundle.Incomplete, err)
+	}
+	if bundle.IssueCriteria != nil || len(posts) != 0 {
+		t.Errorf("incomplete review produced issue criteria or sent evidence: criteria=%+v, posts=%d", bundle.IssueCriteria, len(posts))
 	}
 }

@@ -147,7 +147,8 @@ func rcParseLinkedIssues(raw string) *rcLinkedIssues {
 		kept := issue
 		kept.Criteria = nil
 		for _, criterion := range issue.Criteria {
-			if strings.TrimSpace(criterion.Key) == "" {
+			criterion.Key = strings.TrimSpace(criterion.Key)
+			if criterion.Key == "" {
 				continue
 			}
 			kept.Criteria = append(kept.Criteria, criterion)

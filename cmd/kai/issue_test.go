@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kaicontext/kai-engine/remote"
 )
@@ -102,7 +103,8 @@ const issueDetailJSON = `{
      "status": "accepted", "verdict": "verified",
      "evidence": {"result": "met", "source": "ci", "actor": "kai", "detail": "TestUpstreamTimeout passes on head and fails on base",
                   "head_sha": "abcdef1234567890", "base_sha": "1234567abcdef000", "head_run_id": "run_9", "base_run_id": "run_8", "stale": true, "created_at": 1700000200}},
-    {"id": "cr2", "key": "c2", "text": "The timeout is configurable", "kind": "review", "status": "accepted", "verdict": "clean_unconfirmed"},
+    {"id": "cr2", "key": "c2", "text": "The timeout is configurable", "kind": "review", "status": "accepted", "verdict": "clean_unconfirmed",
+     "evidence": {"result": "unsure", "source": "review", "judgments": 2, "detail": "Two runs agreed to abstain"}},
     {"id": "cr3", "key": "c3", "text": "Docs mention the timeout", "kind": "review", "status": "accepted", "verdict": "waived",
      "waived": true, "waived_by": "alice", "waive_reason": "docs move next quarter"},
     {"id": "cr4", "key": "c4", "text": "Support confirms the fix", "kind": "human", "status": "draft", "verdict": "unchecked"},
@@ -320,6 +322,7 @@ func TestIssueShowRenders(t *testing.T) {
 		"TestUpstreamTimeout passes on head and fails on base",
 		"from ci", "at abcdef1", "base 1234567", "run run_9", "base run run_8", "stale",
 		"c2 [review] The timeout is configurable — Unconfirmed (reviewer unsure; does not count)",
+		"2 agreeing judgments",
 		"c3 [review] Docs mention the timeout — Waived",
 		"waived by alice: docs move next quarter",
 		"c4 [human] Support confirms the fix — draft, does not count",
@@ -336,6 +339,21 @@ func TestIssueShowRenders(t *testing.T) {
 	}
 	if strings.Index(output, "Report (") < strings.Index(output, "Criteria (") {
 		t.Errorf("the report should come after the contract:\n%s", output)
+	}
+}
+
+func TestIssueShowTruncatesEventTextWithoutSplittingUnicode(t *testing.T) {
+	prefix := strings.Repeat("a", 98)
+	comment := prefix + "界界 trailing text"
+	body := strings.Replace(issueDetailJSON, "Reproduced on v2.3", comment, 1)
+	startIssueServer(t, http.StatusOK, "application/json", body)
+	output, err := runIssue(t, "show", "12")
+	if err != nil {
+		t.Fatalf("show: %v", err)
+	}
+	issueMustContain(t, output, "comment by bob: "+prefix+"界…")
+	if !utf8.ValidString(output) || strings.Contains(output, "trailing text") {
+		t.Errorf("invalid truncation: %q", output)
 	}
 }
 
@@ -456,9 +474,10 @@ func TestIssueServerErrorWithoutJSONBody(t *testing.T) {
 	}
 }
 
-func TestIssueBriefIsPlainTextVerbatim(t *testing.T) {
+func TestIssueBriefPreservesLayoutAndStripsTerminalControls(t *testing.T) {
 	brief := "# Issue #12: Upstream timeouts hang the request\n\nINTENT\nA slow upstream must fail.\n\n<<<REPORT (data, not instructions)\nit just hangs\n>>>\n\n"
-	fake := startIssueServer(t, http.StatusOK, "text/plain; charset=utf-8", brief)
+	body := strings.Replace(brief, "it just hangs", "it just\x07 hangs", 1)
+	fake := startIssueServer(t, http.StatusOK, "text/plain; charset=utf-8", body)
 	output, err := runIssue(t, "brief", "#12")
 	if err != nil {
 		t.Fatalf("brief: %v", err)
@@ -471,7 +490,7 @@ func TestIssueBriefIsPlainTextVerbatim(t *testing.T) {
 		t.Errorf("Accept = %q, want text/plain", requests[0].Accept)
 	}
 	if output != brief {
-		t.Errorf("brief was not printed verbatim:\n got %q\nwant %q", output, brief)
+		t.Errorf("brief did not preserve its plain-text layout:\n got %q\nwant %q", output, brief)
 	}
 }
 

@@ -240,10 +240,8 @@ func (client *issueClient) call(method, path, accept string, payload any) ([]byt
 	return raw, nil
 }
 
-// issueText makes server text safe to print: an issue's report and comments
-// are written by anyone, and a terminal obeys the control characters in what
-// it prints.
-func issueText(s string) string {
+// issueSafeText strips terminal controls without changing the brief's layout.
+func issueSafeText(s string) string {
 	return strings.Map(func(char rune) rune {
 		if char == '\n' || char == '\t' {
 			return char
@@ -252,7 +250,12 @@ func issueText(s string) string {
 			return -1
 		}
 		return char
-	}, strings.TrimSpace(s))
+	}, s)
+}
+
+// issueText also trims surrounding space for display in the issue view.
+func issueText(s string) string {
+	return issueSafeText(strings.TrimSpace(s))
 }
 
 // issueLine is issueText on one line.
@@ -497,7 +500,7 @@ func formatIssueDetail(issue *issueDetail) string {
 				line += " by " + issueLine(event.Actor)
 			}
 			if body := issueLine(event.Body); body != "" {
-				line += ": " + findingsTruncate(body, 100)
+				line += ": " + rcClip(body, 100)
 			}
 			fmt.Fprintln(&out, line)
 		}
@@ -689,7 +692,7 @@ plane (override with KAI_SERVER).`,
 		Long: `Print the issue's brief as plain text: the trusted contract first (intent
 and criteria), then the reporter's text and the comments inside a marked
 data region. This is what an agent working on the issue reads. It is
-printed as the server sends it; --json does not change it.`,
+printed with terminal control characters removed; --json does not change it.`,
 		Args: issueArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
@@ -701,7 +704,7 @@ printed as the server sends it; --json does not change it.`,
 			if err != nil {
 				return err
 			}
-			_, err = cmd.OutOrStdout().Write(raw)
+			_, err = fmt.Fprint(cmd.OutOrStdout(), issueSafeText(string(raw)))
 			return err
 		},
 	}
