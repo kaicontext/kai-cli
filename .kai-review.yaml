@@ -1,0 +1,7 @@
+# Review rules for this repository, read by Kai's review from the base branch.
+# The format is described at the top of cmd/kai/review_commit_reporules.go.
+
+# tests: review the change's tests as well as its code. Findings appear in a
+# "Tests" section of the review, apart from defects, and do not affect the
+# score.
+rules: [tests]
