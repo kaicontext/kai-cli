@@ -294,7 +294,7 @@ var rcRankJSON = regexp.MustCompile(`(?s)\{.*\}`)
 // in the record but not published. A review with a confirmed defect always
 // publishes at least one. Any failure keeps everything the fact-check
 // supported, as before this step existed. Reports whether the selection ran.
-func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff string, changedFiles int, res *rcChallengeResult, callLog *rcCallLog) bool {
+func rcRankSupported(ctx context.Context, prov provider.Provider, authorContext, diff string, changedFiles int, res *rcChallengeResult, callLog *rcCallLog) bool {
 	model := rcEnsembleModel(rcStageRank)
 	if model == "" || res == nil {
 		return false
@@ -311,9 +311,8 @@ func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff s
 	limit := rcRankCap(changedFiles)
 
 	var b strings.Builder
-	b.WriteString("WHAT THE CHANGE IS FOR:\n")
-	b.WriteString(strings.TrimSpace(intent))
-	b.WriteString("\n\nCONFIRMED DEFECTS:\n")
+	b.WriteString(rcAuthorContextBlock(authorContext))
+	b.WriteString("CONFIRMED DEFECTS:\n")
 	for _, i := range supported {
 		a := res.Allegations[i]
 		fmt.Fprintf(&b, "\n[%d] %s\n", a.ID, a.Issue)

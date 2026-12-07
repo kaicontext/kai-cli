@@ -20,7 +20,7 @@ import (
 var (
 	rcTraceAllegationKeys = []string{"checkVerdict", "checkReason", "confidence", "checkImpact", "firstCheck",
 		"scored", "rankPosition", "gate", "groupedInto", "mergedRepeats", "candidates", "checkBatch", "checkBatches", "checkCalls"}
-	rcTraceChallengeKeys = []string{"merges", "trace", "traceAccounting", "intent", "diffCuts", "coverageGate", "grouping"}
+	rcTraceChallengeKeys = []string{"merges", "trace", "traceAccounting", "authorContext", "diffCuts", "coverageGate", "grouping"}
 	// rcTraceBundleKeys are the keys it adds to the bundle itself.
 	rcTraceBundleKeys = []string{"calls"}
 )

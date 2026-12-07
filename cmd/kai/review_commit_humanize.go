@@ -75,7 +75,7 @@ type rcHumanized struct {
 
 // rcHumanize rewords the supported allegations in res. It never changes a
 // status, and does nothing when its stage is off.
-func rcHumanize(ctx context.Context, prov provider.Provider, intent string, res *rcChallengeResult, callLog *rcCallLog) {
+func rcHumanize(ctx context.Context, prov provider.Provider, authorContext string, res *rcChallengeResult, callLog *rcCallLog) {
 	model := rcEnsembleModel(rcStageHumanize)
 	if model == "" || res == nil {
 		return
@@ -92,9 +92,8 @@ func rcHumanize(ctx context.Context, prov provider.Provider, intent string, res 
 	started := time.Now()
 
 	var b strings.Builder
-	b.WriteString("WHAT THE CHANGE IS FOR:\n")
-	b.WriteString(strings.TrimSpace(intent))
-	b.WriteString("\n\nFINDINGS:\n")
+	b.WriteString(rcAuthorContextBlock(authorContext))
+	b.WriteString("FINDINGS:\n")
 	// Numbered by position, not allegation id: after the selection reorders,
 	// ids run out of order and the model numbered its answers 1, 2, 3 anyway.
 	for k, i := range picked {

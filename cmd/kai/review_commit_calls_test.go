@@ -224,7 +224,7 @@ func TestTraceNamesEachCallsCandidates(t *testing.T) {
 	record(rcStageFactcheck, rcCallSubject{Issues: []string{"a.go:1 — first pass", "c.go:3 — swept"}})
 	record(rcStageFactcheck, rcCallSubject{Issues: []string{"b.go:2 — the gate's", "d.go:4 — other"}})
 	record(rcStageRank, rcCallSubject{Allegations: []int{1, 2}})
-	record(rcStageIntent, rcCallSubject{})
+	record(rcCostStageDescription, rcCallSubject{})
 	trace.finish(res)
 	trace.nameCalls(callLog, res)
 
@@ -307,7 +307,6 @@ func TestReviewTraceListsEveryCall(t *testing.T) {
 		t.Errorf("%d one-shot calls and %d agent requests, the server answered %d", oneShots, agentRequests, len(tracedCalls))
 	}
 	wantCandidates := map[string]string{
-		rcStageIntent:    "",
 		rcStageMain:      "main-1,main-2",
 		rcStageFinder2:   "finder2-1,finder2-2",
 		rcStageSweep:     "sweep-c1-1,sweep-c1-2",
@@ -336,8 +335,8 @@ func TestReviewTraceListsEveryCall(t *testing.T) {
 			t.Errorf("allegation %v checked by %v, want call %d", fields["id"], fields["checkCalls"], factcheck)
 		}
 	}
-	if challenge["intent"] != "Adds two numbers for the calculator's totals." {
-		t.Errorf("intent = %v", challenge["intent"])
+	if challenge["authorContext"] != "Simplify Add" {
+		t.Errorf("authorContext = %v, want the commit message verbatim", challenge["authorContext"])
 	}
 	if cuts, _ := challenge["diffCuts"].([]any); len(cuts) != 2 {
 		t.Errorf("diff cuts = %v, want the review's and the selection's", challenge["diffCuts"])

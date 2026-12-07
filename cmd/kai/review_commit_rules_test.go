@@ -127,7 +127,7 @@ func TestPromptsCarryNoBenchmarkCases(t *testing.T) {
 		"challenge head": rcChallengeSystemHead, "challenge tail": rcChallengeSystemTail,
 		"challenge repo": rcChallengeRepoAvailable, "challenge no shell": rcChallengeShellUnavailable,
 		"rank": rcRankSystem, "humanize": rcHumanizeSystem, "group": rcGroupSystem,
-		"intent": rcInferIntentSystem, "specialist contract": rcSpecialistContract,
+		"specialist contract": rcSpecialistContract,
 	}
 	for stage, focus := range rcSpecialistFocus {
 		prompts["specialist "+stage] = focus

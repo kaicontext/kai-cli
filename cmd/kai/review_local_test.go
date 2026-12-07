@@ -621,7 +621,7 @@ func TestLocalProfilePinsEffort(t *testing.T) {
 				t.Errorf("%s: fast stage %s runs at effort %q", b.name, stage, e)
 			}
 		}
-		for _, stage := range []string{rcStageIntent, rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion} {
+		for _, stage := range []string{rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion} {
 			if e := rcStageEffort(stage); e != b.deepEffort {
 				t.Errorf("%s: stage %s runs at effort %q, want %q", b.name, stage, e, b.deepEffort)
 			}

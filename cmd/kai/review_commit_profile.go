@@ -37,10 +37,9 @@ const (
 	// The fast pass: the one-call draft over the diff, then its fact-check.
 	rcStageQuickDraft     = "quick_draft"
 	rcStageQuickFactcheck = "quick_factcheck"
-	// The grounded review: intent reconstruction, the agent, the
-	// line-by-line sweep beside it, the publication fact-check, and the
-	// conclusion written from the transcript when the agent ends without one.
-	rcStageIntent     = "intent"
+	// The grounded review: the agent, the line-by-line sweep beside it, the
+	// publication fact-check, and the conclusion written from the transcript
+	// when the agent ends without one.
 	rcStageMain       = "main"
 	rcStageSweep      = "sweep"
 	rcStageFactcheck  = "factcheck"
@@ -58,10 +57,17 @@ const (
 
 var rcProfileStages = []string{
 	rcStageQuickDraft, rcStageQuickFactcheck,
-	rcStageIntent, rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion,
+	rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion,
 	rcStageFinder2, rcStageSweep2, rcStageRank, rcStageHumanize,
 	rcStageSpecLogic, rcStageSpecSecurity, rcStageSpecContracts,
 }
+
+// rcRetiredProfileStages are stages the review no longer runs. A profile that
+// still sets one loads, and the entry is ignored: it configured a call that is
+// no longer made, so it cannot mislabel a run. "intent" rephrased the author's
+// words into a goal statement for the later stages, differently on every run;
+// they now read the author's words themselves (rcAuthorContextBlock).
+var rcRetiredProfileStages = map[string]bool{"intent": true}
 
 // rcProfilePath is where the harness commits the profile, on the base branch.
 const rcProfilePath = ".kai-bench/review-profile.json"
@@ -151,6 +157,9 @@ func rcParseProfile(data []byte, source string) (*rcReviewProfile, error) {
 		known[s] = true
 	}
 	for name, raw := range top.Stages {
+		if rcRetiredProfileStages[name] {
+			continue
+		}
 		if !known[name] {
 			return nil, fmt.Errorf("review profile %s: unknown stage %q (stages: %s)", source, name, strings.Join(rcProfileStages, ", "))
 		}
@@ -199,12 +208,12 @@ func rcCheckProfileEfforts(models map[string]string) error {
 }
 
 // rcProfileSetsEffort reports whether the stage's effort comes from the
-// profile: its own entry, or main's for intent and conclusion.
+// profile: its own entry, or main's for conclusion.
 func rcProfileSetsEffort(stage string) bool {
 	if s, ok := rcProfileStage(stage); ok && s.Effort != "" {
 		return true
 	}
-	if stage == rcStageIntent || stage == rcStageConclusion {
+	if stage == rcStageConclusion {
 		if s, ok := rcProfileStage(rcStageMain); ok && s.Effort != "" {
 			return true
 		}
@@ -330,14 +339,14 @@ func rcProfileStage(stage string) (rcStageSetting, bool) {
 }
 
 // rcStageModel is the model a stage runs on: the profile's, else fallback
-// (what the stage would use without one). Intent and conclusion have always
-// run on the review model, so they follow the profile's main model when they
-// set none of their own.
+// (what the stage would use without one). Conclusion has always run on the
+// review model, so it follows the profile's main model when it sets none of
+// its own.
 func rcStageModel(stage, fallback string) string {
 	if s, ok := rcProfileStage(stage); ok && s.Model != "" {
 		return s.Model
 	}
-	if stage == rcStageIntent || stage == rcStageConclusion {
+	if stage == rcStageConclusion {
 		if s, ok := rcProfileStage(rcStageMain); ok && s.Model != "" {
 			return s.Model
 		}
@@ -350,8 +359,8 @@ func rcStageModel(stage, fallback string) string {
 // Without a profile nothing changes: the grounded stages take
 // KAI_REVIEW_REASONING_EFFORT and the fast pass takes none, because its draft
 // and fact-check share a 100-second budget. A profile's explicit setting wins
-// either way, "off" included. Intent and conclusion follow main's setting
-// when they have none, as they follow its model.
+// either way, "off" included. Conclusion follows main's setting when it has
+// none, as it follows its model.
 func rcStageEffort(stage string) string {
 	resolve := func(s rcStageSetting) string {
 		if s.Effort == rcEffortOff {
@@ -362,7 +371,7 @@ func rcStageEffort(stage string) string {
 	if s, ok := rcProfileStage(stage); ok && s.Effort != "" {
 		return resolve(s)
 	}
-	if stage == rcStageIntent || stage == rcStageConclusion {
+	if stage == rcStageConclusion {
 		if s, ok := rcProfileStage(rcStageMain); ok && s.Effort != "" {
 			return resolve(s)
 		}
@@ -379,7 +388,7 @@ func rcStageEffort(stage string) string {
 // rcReasoningMinTokens is the output limit a call gets when it asks for a
 // reasoning effort. Hidden reasoning counts against max_tokens, and the calls
 // with small limits were sized for a model that does not think: the fast
-// pass's draft (2000), intent (600) and the conclusion (2500). The proxy
+// pass's draft (2000) and the conclusion (2500). The proxy
 // floors GLM-family calls at 4096 on its own, but not Claude's. The first
 // smoke run with the draft on anthropic/claude-haiku-4-5 at effort low spent
 // all 2000 tokens and posted no quick pass.

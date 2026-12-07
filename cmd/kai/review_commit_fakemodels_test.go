@@ -45,7 +45,6 @@ var rcFakeBugs = map[string]string{rcFakeBugIssue: rcFakeBugLine, rcFakeBug2Issu
 
 // Review steps as the fake server tells them apart.
 const (
-	rcFakeIntent      = "intent"
 	rcFakeDescription = "description"
 	rcFakeAgent       = "agent"
 	rcFakeConclusion  = "conclusion"
@@ -197,8 +196,6 @@ func (f *rcFakeModelServer) classify(req *rcFakeRequest) string {
 	switch {
 	case strings.Contains(system, "terse, factual summarizer"):
 		return rcFakeSummary
-	case strings.Contains(system, rcFakePrefix(rcInferIntentSystem)):
-		return rcFakeIntent
 	case strings.Contains(system, rcFakePrefix(rcDescriptionSystem)):
 		return rcFakeDescription
 	case strings.Contains(system, rcFakePrefix(rcSweepSystem)):
@@ -275,8 +272,6 @@ type rcFakeToolCall struct {
 
 func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser string, toolResults int) (string, *rcFakeToolCall) {
 	switch step {
-	case rcFakeIntent:
-		return "Adds two numbers for the calculator's totals.", nil
 	case rcFakeDescription:
 		return "Changes how Add combines its two arguments.", nil
 	case rcFakeSummary:

@@ -115,15 +115,15 @@ func TestTraceWritesTheStagesInputsAndAnswers(t *testing.T) {
 	trace := newRcTrace(rcTraceFiles(nil))
 	reviewCut := rcDiffCut{For: rcDiffCutReview, Bytes: 10, Kept: 10}
 	rankCut := rcDiffCut{For: rcDiffCutRank, Bytes: 10, Kept: 5, Partly: "a.go"}
-	trace.inputs("Adds two numbers.", reviewCut)
+	trace.inputs("Simplify Add", reviewCut)
 	trace.grouping(rcGrouping{Folds: []rcGroupFold{{Repeat: "a.go:2 — y", Into: "a.go:1 — x"}}, Answer: "2 = 1"})
 	res := &rcChallengeResult{
 		Allegations: []rcAllegationResult{{ID: 1, Issue: "a.go:1 — x", Status: rcStatusSupported}, {ID: 2, Issue: "a.go:2 — y", Status: rcStatusSupported}},
 		Selection:   &rcSelectionRecord{Model: "m", answer: `{"publish":[1,2]}`, diffCut: &rankCut},
 	}
 	trace.annotate(res, newRcFinderLedger())
-	if res.Intent != "Adds two numbers." || !reflect.DeepEqual(res.DiffCuts, []rcDiffCut{reviewCut, rankCut}) || res.Selection.Answer != `{"publish":[1,2]}` {
-		t.Errorf("intent %q, cuts %+v, selection %+v", res.Intent, res.DiffCuts, res.Selection)
+	if res.AuthorContext != "Simplify Add" || !reflect.DeepEqual(res.DiffCuts, []rcDiffCut{reviewCut, rankCut}) || res.Selection.Answer != `{"publish":[1,2]}` {
+		t.Errorf("author context %q, cuts %+v, selection %+v", res.AuthorContext, res.DiffCuts, res.Selection)
 	}
 	if res.Grouping == nil || res.Grouping.Answer != "2 = 1" || !reflect.DeepEqual(res.Grouping.Folded, []rcGroupedPair{{Repeat: 2, Into: 1}}) {
 		t.Errorf("grouping = %+v", res.Grouping)

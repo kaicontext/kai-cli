@@ -331,13 +331,13 @@ type rcChallengeResult struct {
 	Trace           []rcCandidateTrace `json:"trace,omitempty"`
 	TraceAccounting *rcTraceAccounting `json:"traceAccounting,omitempty"`
 	// What the stages were given and answered, also only with
-	// KAI_REVIEW_TRACE=1 (review_commit_trace_inputs.go): the intent they
-	// read, the diffs cut short, the coverage gate's pass and the grouping's
+	// KAI_REVIEW_TRACE=1 (review_commit_trace_inputs.go): the author context
+	// they read, the diffs cut short, the coverage gate's pass and the grouping's
 	// answer.
-	Intent       string                `json:"intent,omitempty"`
-	DiffCuts     []rcDiffCut           `json:"diffCuts,omitempty"`
-	CoverageGate *rcCoverageGateRecord `json:"coverageGate,omitempty"`
-	Grouping     *rcGroupingRecord     `json:"grouping,omitempty"`
+	AuthorContext string                `json:"authorContext,omitempty"`
+	DiffCuts      []rcDiffCut           `json:"diffCuts,omitempty"`
+	CoverageGate  *rcCoverageGateRecord `json:"coverageGate,omitempty"`
+	Grouping      *rcGroupingRecord     `json:"grouping,omitempty"`
 
 	// What the answer said about coverage and the verdict, kept so batches of
 	// one draft (rcChallengeBatches) can be reassembled into one review.

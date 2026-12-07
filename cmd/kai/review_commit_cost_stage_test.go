@@ -60,7 +60,6 @@ func TestReviewCallsSendTheirStage(t *testing.T) {
 		want string
 		call func(p provider.Provider)
 	}{
-		{rcStageIntent, func(p provider.Provider) { _, _ = rcInferIntent(ctx, p, model, "subject", "", "diff", nil) }},
 		{rcCostStageDescription, func(p provider.Provider) { _, _ = rcWriteDescription(ctx, p, model, "author", "diff", nil) }},
 		{rcStageSweep, func(p provider.Provider) { rcRunSweep(ctx, p, model, "", []string{"a.go"}, patches, nil) }},
 		{rcStageSweep2, func(p provider.Provider) {
@@ -92,9 +91,9 @@ func TestReviewCallsSendTheirStage(t *testing.T) {
 func TestCallStageOverridesInheritedStage(t *testing.T) {
 	p, got := stageRecorder(t)
 	ctx := rcCostStage(context.Background(), rcStageMain)
-	_, _ = rcInferIntent(ctx, p, "z-ai/glm-5.2", "subject", "", "diff", nil)
-	if s := got(); len(s) != 1 || s[0] != rcStageIntent {
-		t.Fatalf("X-Kai-Stage = %q, want [%q]", s, rcStageIntent)
+	_, _ = rcWriteDescription(ctx, p, "z-ai/glm-5.2", "author", "diff", nil)
+	if s := got(); len(s) != 1 || s[0] != rcCostStageDescription {
+		t.Fatalf("X-Kai-Stage = %q, want [%q]", s, rcCostStageDescription)
 	}
 }
 

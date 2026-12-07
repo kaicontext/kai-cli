@@ -115,26 +115,13 @@ DECISIONS:
 // capture step entirely. Proposed issues are challenged before publication,
 // within the same overall deadline.
 //
-// The separate intent-reconstruction call the slow path makes is deliberately
-// NOT made here: it is a serial round-trip whose only consumer is the review
-// prompt, and the fast reviewer can read the commit message itself. The
-// finding's Intent.Stated still comes from the commit subject, exactly as
-// before, so the bundle shape is unchanged.
-//
 // model is the DRAFT model — the fast pass may substitute a non-reasoning model
 // for speed. challengeModel is the configured review model, which the
 // publication challenge must use: the substitution meant for the one-call skim
 // must never silently apply to the gate that decides what is published.
 func rcRunFastReview(ctx context.Context, prov provider.Provider, model, challengeModel, root, authorContext, subject, body, diff string, changedPaths []string) (string, *rcChallengeResult, error) {
 	var user strings.Builder
-	if sc := strings.TrimSpace(authorContext); sc != "" {
-		if len(sc) > rcMaxAuthorContextBytes {
-			sc = sc[:rcMaxAuthorContextBytes] + "\n... (context truncated)"
-		}
-		user.WriteString("AUTHOR CONTEXT (the change author's own description):\n")
-		user.WriteString(sc)
-		user.WriteString("\n\n")
-	}
+	user.WriteString(rcAuthorContextBlock(authorContext))
 	user.WriteString("COMMIT MESSAGE:\n")
 	user.WriteString(strings.TrimSpace(subject))
 	if b := strings.TrimSpace(body); b != "" {

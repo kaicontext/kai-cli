@@ -218,7 +218,7 @@ func rcLocalProfile() *rcReviewProfile {
 	if deepEffort == "" {
 		deepEffort = rcEffortOff
 	}
-	for _, s := range []string{rcStageIntent, rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion} {
+	for _, s := range []string{rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion} {
 		p.Stages[s] = rcStageSetting{Model: b.deep, Effort: deepEffort}
 	}
 	for _, s := range []string{rcStageFinder2, rcStageSweep2, rcStageRank, rcStageHumanize, rcStageSpecLogic, rcStageSpecSecurity, rcStageSpecContracts} {

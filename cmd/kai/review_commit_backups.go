@@ -146,12 +146,11 @@ func rcSendOnSet(ctx context.Context, prov provider.Provider, req provider.Reque
 	//
 	// An empty answer stays an empty answer, not an error, on purpose: every
 	// caller already treats an empty reply as its own step failing, the way
-	// it does with no backups sent. Intent carries on blank and notes
-	// intent_empty, a sweep chunk counts as lost (sweep_failed), and rank,
-	// humanize and grouping note their failure. An error instead would end
-	// the whole review at the intent step with no bundle at all. The run
-	// report still records the step as failed: rcSend turns the "" into
-	// errRcNoAnswer for the recorder.
+	// it does with no backups sent. A sweep chunk counts as lost
+	// (sweep_failed), and rank, humanize and grouping note their failure. An
+	// error instead would end the whole review at that step with no bundle at
+	// all. The run report still records the step as failed: rcSend turns the
+	// "" into errRcNoAnswer for the recorder.
 	if err == nil {
 		return resp, "", nil
 	}

@@ -293,11 +293,11 @@ type rcTrace struct {
 	// apart, by their ids in order, with the step.
 	compared map[[2]string]string
 	// What the stages were given and answered (review_commit_trace_inputs.go).
-	intent      string
-	diffCuts    []rcDiffCut
-	gate        *rcCoverageGateRecord
-	firstPass   []string
-	groupAnswer string
+	authorContext string
+	diffCuts      []rcDiffCut
+	gate          *rcCoverageGateRecord
+	firstPass     []string
+	groupAnswer   string
 	// The candidates' histories (review_commit_history.go): every finder
 	// bullet in the order proposed, the ids given per finder, and the
 	// published findings as grounded.

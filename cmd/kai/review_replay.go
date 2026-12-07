@@ -58,6 +58,17 @@ type rcReplayRecord struct {
 	Challenge *rcChallengeResult `json:"challenge"`
 }
 
+// rcReplayAuthorContext is the author's own words for the replayed ranker:
+// the author context the review read, which a traced record keeps
+// (KAI_REVIEW_TRACE=1), else the commit subject or subjects the finding
+// states. Either is the author's text, never a rephrasing of it.
+func rcReplayAuthorContext(rec *rcReplayRecord) string {
+	if rec.Challenge != nil && strings.TrimSpace(rec.Challenge.AuthorContext) != "" {
+		return rec.Challenge.AuthorContext
+	}
+	return rec.Intent.Stated
+}
+
 // rcReplayOut is what the replay prints: each allegation's id and what became
 // of it.
 type rcReplayOut struct {
@@ -163,7 +174,7 @@ func runReviewReplay(cmd *cobra.Command, _ []string) error {
 	res := rec.Challenge
 	rcReplayRestore(res)
 	diff, repo := rcReplayDiff(&rec)
-	ranked := rcRankSupported(ctx, prov, rec.Intent.Stated, diff, rec.Files, res, nil)
+	ranked := rcRankSupported(ctx, prov, rcReplayAuthorContext(&rec), diff, rec.Files, res, nil)
 	rcPublishGate(res, repo, ranked && !replayNoCorrobate)
 	out := rcReplayOut{Ranked: ranked, Selection: res.Selection}
 	for _, a := range res.Allegations {

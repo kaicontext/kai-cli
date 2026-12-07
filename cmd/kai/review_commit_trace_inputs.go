@@ -2,9 +2,9 @@ package main
 
 // What the review's stages were given and answered, for the benchmark
 // (KAI_REVIEW_TRACE=1), beside the stage record (review_commit_trace.go):
-//   - the intent the finders, the sweeps and the selection read;
+//   - the author context the finders, the sweeps and the selection read;
 //   - each diff a stage got cut short, and the files the cut left out: the
-//     review's own diff (the intent, the finders and the selection read it)
+//     review's own diff (the finders and the selection read it)
 //     and the selection's shorter one;
 //   - the coverage gate's pass: which changed files the main finder never
 //     opened, whether the gate ran and its answer replaced the first pass's,
@@ -23,7 +23,7 @@ import (
 
 // Which diff a cut is of.
 const (
-	rcDiffCutReview = "review" // the review's diff: the intent, the finders and the selection read it
+	rcDiffCutReview = "review" // the review's diff: the finders and the selection read it
 	rcDiffCutRank   = "rank"   // the selection's, cut shorter again
 )
 
@@ -117,12 +117,13 @@ func rcReviewDiffCut(raw, given string) rcDiffCut {
 	return cut
 }
 
-// inputs records the intent the stages read and the review's diff cut.
-func (t *rcTrace) inputs(intent string, cut rcDiffCut) {
+// inputs records the author context the stages read and the review's diff
+// cut.
+func (t *rcTrace) inputs(authorContext string, cut rcDiffCut) {
 	if t == nil {
 		return
 	}
-	t.intent, t.diffCuts = intent, []rcDiffCut{cut}
+	t.authorContext, t.diffCuts = authorContext, []rcDiffCut{cut}
 }
 
 // coverageGate records the gate's pass and the first pass's bullets, which
@@ -178,7 +179,7 @@ func (t *rcTrace) grouping(done rcGrouping) {
 
 // annotateInputs writes what the stages were given and answered into res.
 func (t *rcTrace) annotateInputs(res *rcChallengeResult, grouped map[int]int) {
-	res.Intent = t.intent
+	res.AuthorContext = t.authorContext
 	res.DiffCuts = append([]rcDiffCut(nil), t.diffCuts...)
 	if selection := res.Selection; selection != nil {
 		selection.Answer = selection.answer

@@ -306,14 +306,14 @@ func rcLooksLikeTest(path string) bool { return rcTestPath.MatchString(path) }
 // rcRunSweep reads every chunk with the review model and returns the defects
 // it proposes, each grounded to a changed path. Chunks run in parallel; a
 // chunk that errors or times out is counted and skipped.
-func rcRunSweep(ctx context.Context, prov provider.Provider, model, intent string, order []string, patches map[string]string, callLog *rcCallLog) rcSweepResult {
-	return rcRunSweepWith(ctx, prov, model, rcStageSweep, intent, order, patches, callLog)
+func rcRunSweep(ctx context.Context, prov provider.Provider, model, authorContext string, order []string, patches map[string]string, callLog *rcCallLog) rcSweepResult {
+	return rcRunSweepWith(ctx, prov, model, rcStageSweep, authorContext, order, patches, callLog)
 }
 
 // rcRunSweepWith is rcRunSweep for the stage given, for a sweep on a model
 // other than the sweep stage's (the second sweep). The stage sets the
 // reasoning effort and labels the calls' cost.
-func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, intent string, order []string, patches map[string]string, callLog *rcCallLog) rcSweepResult {
+func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, authorContext string, order []string, patches map[string]string, callLog *rcCallLog) rcSweepResult {
 	effort := rcStageEffort(stage)
 	ctx = rcCostStage(ctx, stage)
 	chunks, unswept := rcSweepChunks(order, patches)
@@ -349,11 +349,7 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			var b strings.Builder
-			if strings.TrimSpace(intent) != "" {
-				b.WriteString("WHAT THE CHANGE IS FOR (context, not a claim to verify):\n")
-				b.WriteString(rcOneLine(intent, 600))
-				b.WriteString("\n\n")
-			}
+			b.WriteString(rcAuthorContextBlock(authorContext))
 			b.WriteString(rcRulesBlock(files))
 			b.WriteString("FILES IN THIS PART (every ISSUES bullet must begin with one of these paths, verbatim, then :line):\n")
 			for _, f := range files {
@@ -737,7 +733,7 @@ func rcSweepPaths(issues []string) []string {
 // the channel its result arrives on. KAI_REVIEW_SWEEP=0 turns it off; the
 // channel then carries an empty result at once. focus, when not nil, limits
 // both sweeps to a re-review's files to read again (review_commit_rescope.go).
-func rcStartSweep(ctx context.Context, prov provider.Provider, model, intent, base, ref string, focus []string, callLog *rcCallLog) <-chan rcSweepResult {
+func rcStartSweep(ctx context.Context, prov provider.Provider, model, authorContext, base, ref string, focus []string, callLog *rcCallLog) <-chan rcSweepResult {
 	ch := make(chan rcSweepResult, 1)
 	if os.Getenv("KAI_REVIEW_SWEEP") == "0" {
 		rcRunMark(rcStageSweep, rcSweepModel(model), rcRunOff)
@@ -761,14 +757,14 @@ func rcStartSweep(ctx context.Context, prov provider.Provider, model, intent, ba
 			second = make(chan rcSweepResult, 1)
 			go func() {
 				s := time.Now()
-				r := rcRunSweepWith(ctx, prov, m2, rcStageSweep2, intent, order, patches, callLog)
+				r := rcRunSweepWith(ctx, prov, m2, rcStageSweep2, authorContext, order, patches, callLog)
 				rcCreditSweep(&r, rcFinderSweep2)
 				fmt.Fprintf(os.Stderr, "  second sweep (%s): %d chunk(s) read in %s, %d failed, %d defect(s) proposed\n",
 					m2, r.Chunks, time.Since(s).Round(time.Second), r.Failed, len(r.Issues))
 				second <- r
 			}()
 		}
-		res := rcRunSweep(ctx, prov, model, intent, order, patches, callLog)
+		res := rcRunSweep(ctx, prov, model, authorContext, order, patches, callLog)
 		rcCreditSweep(&res, rcFinderSweep)
 		fmt.Fprintf(os.Stderr, "  sweep: %d chunk(s) read in %s, %d failed, %d defect(s) proposed\n",
 			res.Chunks, time.Since(started).Round(time.Second), res.Failed, len(res.Issues))
