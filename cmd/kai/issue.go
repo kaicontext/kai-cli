@@ -231,11 +231,11 @@ func (client *issueClient) call(method, path, accept string, payload any) ([]byt
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("reading the server's response (HTTP %d): %w", resp.StatusCode, err)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, issueServerError(resp.StatusCode, raw)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("reading the server's response: %w", err)
 	}
 	return raw, nil
 }
@@ -950,7 +950,10 @@ is recorded but does not count until it is accepted.`,
 	criteriaEdit := &cobra.Command{
 		Use:   "edit <number> <key>",
 		Short: "Change a criterion's sentence, kind or target",
-		Args:  issueArgs(2),
+		Long: `Change a criterion's sentence, kind or target. When setting the kind to
+test or check, supply its --target. To clear a target, set --kind review or
+--kind human and pass an empty --target.`,
+		Args: issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
 			payload := map[string]any{}
@@ -960,15 +963,29 @@ is recorded but does not count until it is accepted.`,
 				}
 				payload["text"] = strings.TrimSpace(criteriaText)
 			}
+			kind := ""
 			if cmd.Flags().Changed("kind") {
-				kind := strings.TrimSpace(criteriaKind)
+				kind = strings.TrimSpace(criteriaKind)
 				if !issueCriterionKinds[kind] {
 					return fmt.Errorf("--kind must be test, check, review or human, not %q", criteriaKind)
 				}
 				payload["kind"] = kind
 			}
-			if cmd.Flags().Changed("target") {
-				payload["target"] = strings.TrimSpace(criteriaTarget)
+			targetChanged := cmd.Flags().Changed("target")
+			target := strings.TrimSpace(criteriaTarget)
+			if issueKindNeedsTarget(kind) && (!targetChanged || target == "") {
+				return fmt.Errorf("--kind %s requires a non-empty --target", kind)
+			}
+			if targetChanged {
+				if strings.ContainsFunc(target, unicode.IsSpace) {
+					return errors.New("--target cannot contain a space")
+				}
+				// A target-only edit doesn't say what the current kind is.
+				// Require a known target-optional kind before clearing it.
+				if target == "" && kind == "" {
+					return errors.New("clearing --target requires --kind review or --kind human")
+				}
+				payload["target"] = target
 			}
 			if len(payload) == 0 {
 				return errors.New("nothing to change: pass --text, --kind or --target")

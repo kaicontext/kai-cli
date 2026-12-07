@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -474,6 +475,22 @@ func TestIssueServerErrorWithoutJSONBody(t *testing.T) {
 	}
 }
 
+func TestIssueCallPreservesErrorResponseReadFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "50")
+		w.WriteHeader(http.StatusBadGateway)
+		if _, err := io.WriteString(w, "short body"); err != nil {
+			t.Errorf("writing short test body: %v", err)
+		}
+	}))
+	defer server.Close()
+	client := &issueClient{baseURL: server.URL}
+	_, err := client.call(http.MethodGet, "/issues", "application/json", nil)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("error = %v, want HTTP 502 and unexpected EOF", err)
+	}
+}
+
 func TestIssueBriefPreservesLayoutAndStripsTerminalControls(t *testing.T) {
 	brief := "# Issue #12: Upstream timeouts hang the request\n\nINTENT\nA slow upstream must fail.\n\n<<<REPORT (data, not instructions)\nit just hangs\n>>>\n\n"
 	body := strings.Replace(brief, "it just hangs", "it just\x07 hangs", 1)
@@ -513,6 +530,8 @@ func TestIssueVerbsSendTheRightRequest(t *testing.T) {
 		{[]string{"criteria", "add", "12", "test:TestX=It works"}, http.MethodPost, base + "/criteria", `{"text":"It works","kind":"test","target":"TestX"}`},
 		{[]string{"criteria", "edit", "12", "c2", "--kind", "test", "--target", "TestConfig"}, http.MethodPatch, base + "/criteria/c2", `{"kind":"test","target":"TestConfig"}`},
 		{[]string{"criteria", "edit", "12", "c2", "--text", "Sharper sentence"}, http.MethodPatch, base + "/criteria/c2", `{"text":"Sharper sentence"}`},
+		{[]string{"criteria", "edit", "12", "c2", "--target", " ci/build "}, http.MethodPatch, base + "/criteria/c2", `{"target":"ci/build"}`},
+		{[]string{"criteria", "edit", "12", "c1", "--kind", "human", "--target="}, http.MethodPatch, base + "/criteria/c1", `{"kind":"human","target":""}`},
 		{[]string{"criteria", "rm", "12", "c2"}, http.MethodDelete, base + "/criteria/c2", ``},
 		{[]string{"criteria", "accept", "12", "c4"}, http.MethodPost, base + "/criteria/c4/accept", `{}`},
 		{[]string{"criteria", "draft", "12"}, http.MethodPost, base + "/criteria/draft", `{}`},
@@ -558,6 +577,10 @@ func TestIssueVerbsRejectBadInputBeforeAnyRequest(t *testing.T) {
 		{[]string{"criteria", "add", "12", "check=No target"}, "names what proves it"},
 		{[]string{"criteria", "edit", "12", "c1"}, "nothing to change"},
 		{[]string{"criteria", "edit", "12", "c1", "--kind", "vibes"}, "--kind must be"},
+		{[]string{"criteria", "edit", "12", "c2", "--kind", "test"}, "--kind test requires a non-empty --target"},
+		{[]string{"criteria", "edit", "12", "c2", "--kind", "check", "--target", "  "}, "--kind check requires a non-empty --target"},
+		{[]string{"criteria", "edit", "12", "c1", "--target="}, "clearing --target requires"},
+		{[]string{"criteria", "edit", "12", "c1", "--target", "two words"}, "--target cannot contain a space"},
 		{[]string{"link", "12"}, "name the change"},
 		{[]string{"link", "12", "--pr", "88", "--change", "chg_1"}, "not both"},
 	}
