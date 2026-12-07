@@ -28,11 +28,12 @@ package main
 //     Unset, the org or repository setting decides (KAI_REVIEW_DESCRIPTION),
 //     and with neither it is off. Carried in the finding bundle as
 //     description_setting, for kai-server to prefer it to that setting;
-//   - rules: rule packs from rcRulePacks. They are checked and recorded now
-//     but NOT handed to the finders yet: the fact-check and the selection step
-//     publish defects only, so a design or test-quality finding would be
-//     drafted and then dropped, spending review time for nothing. They take
-//     effect with the rule-finding lane that publishes them separately.
+//   - rules: rule packs from rcRulePacks. The tests pack turns on the
+//     test-review lane, which publishes its findings apart from defects
+//     (review_commit_testlane.go). The others are checked and recorded but
+//     NOT applied yet: the fact-check and the selection step publish defects
+//     only, so a design finding would be drafted and then dropped, spending
+//     review time for nothing. Each takes effect with a lane of its own.
 //
 // A broken file never fails or silently changes the review: it is reported,
 // and the review runs as it would without one.
@@ -73,6 +74,13 @@ var rcRulePacks = map[string]string{
 	"tests":         "tests that do not exercise the behaviour they claim to, miss the changed behaviour, or would pass without the change",
 	"observability": "important runtime paths and failures that cannot be told apart in logs, metrics or traces, or that lack the context to diagnose them",
 	"docs":          "missing or misleading documentation that a caller or maintainer needs to use or change the code",
+}
+
+// rcRulePacksApplied are the packs the review acts on. The rest are checked
+// and recorded until a lane publishes their kind of finding.
+var rcRulePacksApplied = map[string]bool{
+	// The test-review lane (review_commit_testlane.go).
+	rcRulePackTests: true,
 }
 
 func rcRulePackNames() []string {
@@ -264,8 +272,19 @@ func rcDescribeRules() string {
 	if n := len(r.SensitivePaths); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d sensitive path glob(s)", n))
 	}
-	if len(r.Packs) > 0 {
-		parts = append(parts, fmt.Sprintf("rule packs %s recorded, not yet applied", strings.Join(r.Packs, ", ")))
+	var applied, recorded []string
+	for _, pack := range r.Packs {
+		if rcRulePacksApplied[pack] {
+			applied = append(applied, pack)
+		} else {
+			recorded = append(recorded, pack)
+		}
+	}
+	if len(applied) > 0 {
+		parts = append(parts, fmt.Sprintf("rule packs %s on", strings.Join(applied, ", ")))
+	}
+	if len(recorded) > 0 {
+		parts = append(parts, fmt.Sprintf("rule packs %s recorded, not yet applied", strings.Join(recorded, ", ")))
 	}
 	if r.Detail != "" {
 		parts = append(parts, "detail "+r.Detail)
