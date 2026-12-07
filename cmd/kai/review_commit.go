@@ -538,7 +538,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// run when the check is off: nothing of its is published unchecked.
 	testPackOn := !fast && !reviewCommitLocal && rcTestPackOn(rcActiveRules)
 	if testPackOn {
-		testFinderModel := rcEnsembleModel(rcStageSpecTests)
+		defaultFinderModel := rcEnsembleModel(rcStageSpecTests)
+		jobFinderModel := os.Getenv(rcEnsembleDefaults[rcStageSpecTests].modelEnv)
+		testFinderModel := rcTestFinderModel(rcActiveProfile, jobFinderModel, defaultFinderModel)
 		testCheckModel := ""
 		if testFinderModel != "" {
 			testCheckModel = rcTestCheckModel(rcChallengeModel(model))

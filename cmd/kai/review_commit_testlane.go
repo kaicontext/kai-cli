@@ -257,6 +257,35 @@ func rcTestPackOn(rules *rcRepoRules) bool {
 	return false
 }
 
+// rcTestFinderModel is the model the finder runs on, given what its stage
+// resolved to (rcEnsembleModel). A review's profile is the list of models the
+// review was given: the server sends one per model set, and a set made before
+// this lane names no model for spec_tests. The stage's own default would then
+// be a call outside the set, on an org whose set is open-weight or free as
+// much as any other. So under a profile that does not name the stage, and
+// with no KAI_SPEC_TESTS_MODEL from the job, the finder keeps its default
+// only when the profile already uses that model somewhere; otherwise it runs
+// on the profile's main model, which reviews the same change with the same
+// tools. With no profile, or an explicit choice, resolved stands.
+func rcTestFinderModel(profile *rcReviewProfile, jobModel, resolved string) string {
+	if profile == nil || resolved == "" || strings.TrimSpace(jobModel) != "" {
+		return resolved
+	}
+	if named, isNamed := profile.Stages[rcStageSpecTests]; isNamed && named.Model != "" {
+		return resolved
+	}
+	for _, setting := range profile.Stages {
+		if strings.EqualFold(setting.Model, resolved) {
+			return resolved
+		}
+	}
+	mainModel := profile.Stages[rcStageMain].Model
+	if mainModel == "" || mainModel == rcEffortOff || mainModel == "none" {
+		return resolved
+	}
+	return mainModel
+}
+
 // rcTestCheckModel is the test check's model: KAI_TEST_CHECK_MODEL, else the
 // profile's test_check stage, else the defect fact-check's. "off" or "none"
 // from any of them turns the check off, as rcEnsembleModel does for the
