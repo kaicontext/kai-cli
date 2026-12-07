@@ -899,3 +899,38 @@ func TestReviewUnderAProfileObeysTheJobsFinderModel(t *testing.T) {
 		t.Errorf("run record for %s = %+v, want the job's model %s", rcStageSpecTests, recorded, jobModel)
 	}
 }
+
+// A profile that names the lane's stages, as kai-server's model sets do, is
+// obeyed for both: the finder and the check run on the models it names.
+func TestReviewUnderAProfileThatNamesTheLaneRunsItsModels(t *testing.T) {
+	oldRules := rcActiveRules
+	t.Cleanup(func() { rcActiveRules = oldRules })
+	fake := newRcFakeModelServer(t, rcFakeScenario{})
+	fake.root = rcFakeRepo(t)
+	const setModel, finderModel, checkModel = "z-ai/glm-5.2", "some/set-finder-model", "some/set-check-model"
+	rcFakeReviewEnv(t, fake, setModel, map[string]string{
+		rcStageMain: setModel, rcStageSweep: setModel, rcStageFactcheck: setModel,
+		rcStageSpecTests: finderModel, rcStageTestCheck: checkModel,
+	})
+	rulesPath := filepath.Join(t.TempDir(), "kai-review.yaml")
+	if err := os.WriteFile(rulesPath, []byte("rules: [tests]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAI_REVIEW_RULES", rulesPath)
+	out, err := rcFakeRunReview(t)
+	if err != nil {
+		t.Fatalf("review: %v", err)
+	}
+	var bundle rcTestLaneBundle
+	if err := json.Unmarshal([]byte(out), &bundle); err != nil {
+		t.Fatalf("bundle: %v\n%s", err, out)
+	}
+	for stage, wantModel := range map[string]string{rcStageSpecTests: finderModel, rcStageTestCheck: checkModel} {
+		if recorded := bundle.Run.Stages[stage]; recorded == nil || recorded.Model != wantModel {
+			t.Errorf("run record for %s = %+v, want the profile's %s", stage, recorded, wantModel)
+		}
+	}
+	if finder, check := rcTestLaneSteps(fake); finder != 1 || check != 1 {
+		t.Errorf("%d finder and %d check call(s), want 1 and 1", finder, check)
+	}
+}
