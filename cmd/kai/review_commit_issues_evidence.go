@@ -89,6 +89,9 @@ type rcIssueEvidenceCriterion struct {
 	Key    string `json:"key"`
 	Result string `json:"result"`
 	Detail string `json:"detail"`
+	// Judgments is how many runs of the judge gave Result. kai-server
+	// refuses a review criterion's "met" with fewer than two.
+	Judgments int `json:"judgments,omitempty"`
 	// HeadRunID and BaseRunID are the runs behind a test criterion: the one
 	// that passed on the head and the one that failed on the base. This
 	// review runs no tests and never sets them.
@@ -136,7 +139,7 @@ func rcIssueEvidenceCriteria(report *rcIssueCriteriaReport) []rcIssueEvidenceCri
 			if criterion.Kind != rcCriterionReview || criterion.Result == rcIssueNotChecked {
 				continue
 			}
-			criteria = append(criteria, rcIssueEvidenceCriterion{Issue: issue.Number, Key: criterion.Key, Result: criterion.Result, Detail: criterion.Detail})
+			criteria = append(criteria, rcIssueEvidenceCriterion{Issue: issue.Number, Key: criterion.Key, Result: criterion.Result, Detail: criterion.Detail, Judgments: criterion.Judgments})
 		}
 	}
 	return criteria

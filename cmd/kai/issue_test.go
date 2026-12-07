@@ -496,6 +496,7 @@ func TestIssueVerbsSendTheRightRequest(t *testing.T) {
 		{[]string{"criteria", "edit", "12", "c2", "--text", "Sharper sentence"}, http.MethodPatch, base + "/criteria/c2", `{"text":"Sharper sentence"}`},
 		{[]string{"criteria", "rm", "12", "c2"}, http.MethodDelete, base + "/criteria/c2", ``},
 		{[]string{"criteria", "accept", "12", "c4"}, http.MethodPost, base + "/criteria/c4/accept", `{}`},
+		{[]string{"criteria", "draft", "12"}, http.MethodPost, base + "/criteria/draft", `{}`},
 		{[]string{"unwaive", "12", "c3"}, http.MethodPost, base + "/criteria/c3/unwaive", `{}`},
 		{[]string{"met", "12", "c4", "--note", "confirmed on the call"}, http.MethodPost, base + "/criteria/c4/evidence", `{"note":"confirmed on the call","result":"met"}`},
 		{[]string{"unmet", "12", "c4"}, http.MethodPost, base + "/criteria/c4/evidence", `{"result":"unmet"}`},

@@ -63,8 +63,10 @@ type issueEvidence struct {
 	BaseSHA   string `json:"base_sha"`
 	HeadRunID string `json:"head_run_id"`
 	BaseRunID string `json:"base_run_id"`
-	Stale     bool   `json:"stale"`
-	CreatedAt int64  `json:"created_at"`
+	// Judgments is how many runs of Kai's judge agreed, for review evidence.
+	Judgments int   `json:"judgments"`
+	Stale     bool  `json:"stale"`
+	CreatedAt int64 `json:"created_at"`
 }
 
 type issueCriterion struct {
@@ -407,6 +409,9 @@ func formatIssueCriterion(criterion issueCriterion) string {
 		}
 		if evidence.BaseRunID != "" {
 			facts = append(facts, "base run "+issueLine(evidence.BaseRunID))
+		}
+		if evidence.Judgments > 1 {
+			facts = append(facts, fmt.Sprintf("%d agreeing judgments", evidence.Judgments))
 		}
 		if evidence.Stale {
 			facts = append(facts, "stale")
@@ -991,7 +996,19 @@ is recorded but does not count until it is accepted.`,
 			return shared.change(cmd, http.MethodPost, issueSuffix(number, "criteria", args[1], "accept"), map[string]any{}, "criterion "+args[1]+" accepted", args[1])
 		},
 	}
-	criteria.AddCommand(criteriaAdd, criteriaEdit, criteriaRm, criteriaAccept)
+	criteriaDraftFromReport := &cobra.Command{
+		Use:   "draft <number>",
+		Short: "Have Kai draft criteria from the issue's report",
+		Long: `Ask Kai to draft acceptance criteria from the issue's report. The drafts are
+added as drafts: they are shown, and count for nothing until someone with
+write access accepts each one with 'kai issue criteria accept'.`,
+		Args: issueArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
+			return shared.change(cmd, http.MethodPost, issueSuffix(number, "criteria", "draft"), map[string]any{}, "drafts added; accept the ones that are right", "")
+		},
+	}
+	criteria.AddCommand(criteriaAdd, criteriaEdit, criteriaRm, criteriaAccept, criteriaDraftFromReport)
 
 	// waive, unwaive, met, unmet
 	var waiveReason string

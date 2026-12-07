@@ -119,21 +119,65 @@ func TestIssueJudgeRunsMustAgree(t *testing.T) {
 	}
 	empty := map[rcIssueCriterionID]rcIssueJudgeAnswer{}
 	for _, tc := range []struct {
-		name string
-		runs []map[rcIssueCriterionID]rcIssueJudgeAnswer
-		want string
+		name          string
+		runs          []map[rcIssueCriterionID]rcIssueJudgeAnswer
+		want          string
+		wantJudgments int
 	}{
-		{"one yes", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes")}, rcEvidenceMet},
-		{"one no", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("no")}, rcEvidenceUnmet},
-		{"no answer", []map[rcIssueCriterionID]rcIssueJudgeAnswer{empty}, rcEvidenceUnsure},
-		{"no runs", nil, rcEvidenceUnsure},
-		{"two agree", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), run("yes")}, rcEvidenceMet},
-		{"two disagree", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), run("no")}, rcEvidenceUnsure},
-		{"second run silent", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), empty}, rcEvidenceUnsure},
+		{"one yes", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes")}, rcEvidenceMet, 1},
+		{"one no", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("no")}, rcEvidenceUnmet, 1},
+		{"no answer", []map[rcIssueCriterionID]rcIssueJudgeAnswer{empty}, rcEvidenceUnsure, 0},
+		{"no runs", nil, rcEvidenceUnsure, 0},
+		{"two agree", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), run("yes")}, rcEvidenceMet, 2},
+		{"two agree on no", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("no"), run("no")}, rcEvidenceUnmet, 2},
+		{"two disagree", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), run("no")}, rcEvidenceUnsure, 0},
+		{"yes then unsure", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), run("unsure")}, rcEvidenceUnsure, 0},
+		{"second run silent", []map[rcIssueCriterionID]rcIssueJudgeAnswer{run("yes"), empty}, rcEvidenceUnsure, 0},
 	} {
-		if got, detail := rcCombineIssueAnswers(tc.runs, id); got != tc.want || detail == "" {
-			t.Errorf("%s: result %q detail %q, want %q with a detail", tc.name, got, detail, tc.want)
+		got, detail, judgments := rcCombineIssueAnswers(tc.runs, id)
+		if got != tc.want || detail == "" || judgments != tc.wantJudgments {
+			t.Errorf("%s: result %q detail %q judgments %d, want %q with a detail and %d judgments", tc.name, got, detail, judgments, tc.want, tc.wantJudgments)
 		}
+	}
+}
+
+// One run answering yes is not enough to report a criterion met: the second
+// run must agree, and when it does not the criterion is unsure and no "met"
+// is sent for it.
+func TestMetNeedsTwoAgreeingJudgments(t *testing.T) {
+	if rcIssueJudgeAgreeingRuns < 2 {
+		t.Fatalf("rcIssueJudgeAgreeingRuns = %d; a review criterion's met needs two agreeing judgments", rcIssueJudgeAgreeingRuns)
+	}
+	linked := rcParseLinkedIssues(rcTestLinkedIssues)
+	secondRunFlipsC1 := `{"answers":[{"issue":12,"key":"c1","answer":"no","reason":"calc/calc.go subtracts."},{"issue":12,"key":"c2","answer":"no","reason":"calc/total.go skips the first element."}]}`
+	asked := 0
+	report := rcJudgeIssueCriteria(context.Background(), linked, "+return a - b", rcIssueJudgeAgreeingRuns, func(context.Context, string) (string, error) {
+		asked++
+		if asked == 1 {
+			return rcFakeIssueJudgeAnswer, nil
+		}
+		return secondRunFlipsC1, nil
+	})
+	if asked != rcIssueJudgeAgreeingRuns {
+		t.Fatalf("the judge was asked %d times, want %d", asked, rcIssueJudgeAgreeingRuns)
+	}
+	for _, sent := range rcIssueEvidenceCriteria(report) {
+		switch sent.Key {
+		case "c1":
+			if sent.Result != rcEvidenceUnsure || sent.Judgments != 0 {
+				t.Errorf("c1 = %+v, want unsure: the runs disagreed", sent)
+			}
+		case "c2":
+			if sent.Result != rcEvidenceUnmet || sent.Judgments != rcIssueJudgeAgreeingRuns {
+				t.Errorf("c2 = %+v, want unmet from both runs", sent)
+			}
+		}
+		if sent.Result == rcEvidenceMet {
+			t.Errorf("a met was sent on one run's word: %+v", sent)
+		}
+	}
+	if !strings.Contains(report.Section, "- Unsure: `c1` (review)") || !strings.Contains(report.Section, "disagreed") {
+		t.Errorf("the section does not say c1 is unsettled:\n%s", report.Section)
 	}
 }
 
@@ -226,7 +270,7 @@ func TestJudgeFailureReportsNothing(t *testing.T) {
 
 func TestIssueEvidenceRequestBody(t *testing.T) {
 	linked := rcParseLinkedIssues(rcTestLinkedIssues)
-	report := rcJudgeIssueCriteria(context.Background(), linked, "diff", 1, func(context.Context, string) (string, error) {
+	report := rcJudgeIssueCriteria(context.Background(), linked, "diff", 2, func(context.Context, string) (string, error) {
 		return rcFakeIssueJudgeAnswer, nil
 	})
 	target := rcIssueEvidenceTarget{Repo: "kai/tally", PRNumber: 7, HeadSHA: "aaa", BaseSHA: "bbb"}
@@ -235,8 +279,8 @@ func TestIssueEvidenceRequestBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"repo":"kai/tally","pr_number":7,"head_sha":"aaa","base_sha":"bbb","source":"review","criteria":[` +
-		`{"issue":12,"key":"c1","result":"met","detail":"calc/calc.go changes Add."},` +
-		`{"issue":12,"key":"c2","result":"unmet","detail":"calc/total.go skips the first element."},` +
+		`{"issue":12,"key":"c1","result":"met","detail":"calc/calc.go changes Add.","judgments":2},` +
+		`{"issue":12,"key":"c2","result":"unmet","detail":"calc/total.go skips the first element.","judgments":2},` +
 		`{"issue":12,"key":"c3","result":"unsure","detail":"` + rcIssueJudgeNoAnswer + `"}]}`
 	if string(body) != want {
 		t.Errorf("body:\n%s\nwant:\n%s", body, want)
@@ -466,6 +510,11 @@ func TestReviewOfLinkedPullRequestReportsIssueCriteria(t *testing.T) {
 	}
 	if sent.Repo != "kai/tally" || sent.PRNumber != 7 || len(sent.HeadSHA) != 40 || sent.Source != "review" || len(sent.Criteria) != 3 {
 		t.Errorf("sent = %+v", sent)
+	}
+	for _, criterion := range sent.Criteria {
+		if criterion.Result == rcEvidenceMet && criterion.Judgments < 2 {
+			t.Errorf("met sent with %d judgment(s), want at least 2: %+v", criterion.Judgments, criterion)
+		}
 	}
 }
 

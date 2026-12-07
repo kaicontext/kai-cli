@@ -12,7 +12,8 @@ package main
 // the fact-check, the selection or the score: with KAI_LINKED_ISSUES unset no
 // call is made and the bundle is byte for byte what it was. With it set:
 //   - each criterion of kind "review" is judged against the diff (yes, no or
-//     unsure, with a reason) by one call on the intent stage's model;
+//     unsure, with a reason) by rcIssueJudgeAgreeingRuns independent calls
+//     on the intent stage's model, and is met only when they all say yes;
 //   - a criterion of kind "test" is not judged: it is met only by a run where
 //     the named test passes on the head and a run where it fails on the base,
 //     and this review runs no tests (see rcIssueTestNotChecked);
@@ -42,16 +43,15 @@ import (
 const rcCostStageIssueCriteria = "issue_criteria"
 
 // rcIssueJudgeAgreeingRuns is how many runs of the judge must give the same
-// answer before a review criterion is reported met or unmet; with more than
-// one, runs that disagree report unsure.
+// answer before a review criterion is reported met or unmet; runs that
+// disagree report unsure.
 //
-// OPEN QUESTION, NOT DECIDED: it is 1. The fact-check has been measured
-// flipping about 13% of its verdicts on identical input, and this judge has
-// not been measured at all. If it is as unstable, a single run closes an
-// issue on a coin toss about one time in eight, and 2 is the cheap guard (one
-// more one-shot call per review of a linked pull request). Raise it only on a
-// measurement, and with Jacob's say: it doubles the step's cost.
-const rcIssueJudgeAgreeingRuns = 1
+// It is 2. The fact-check has been measured flipping about 13% of its
+// verdicts on identical input, and this judge has not been measured. A "met"
+// closes an issue when the change lands, so one run's word is not enough: two
+// independent runs must both answer yes. kai-server holds the same line
+// (db.MinReviewJudgments) and refuses a "met" that reports fewer.
+const rcIssueJudgeAgreeingRuns = 2
 
 // rcIssueJudgeTimeout bounds all of the judge's runs together.
 const rcIssueJudgeTimeout = 3 * time.Minute
@@ -191,6 +191,9 @@ type rcCriterionReport struct {
 	// not_checked for one it reports no evidence for.
 	Result string `json:"result"`
 	Detail string `json:"detail"`
+	// Judgments is how many runs of the judge gave Result; 0 for a criterion
+	// the review did not judge or the runs did not settle.
+	Judgments int `json:"judgments,omitempty"`
 }
 
 // rcIssueJudgeSystem is the judge's whole instruction. The issues arrive in
@@ -314,28 +317,30 @@ func rcIssueResultOf(answer string) string {
 // rcCombineIssueAnswers settles one criterion from every run's answer for it.
 // A criterion some run did not answer is unsure; runs that disagree are
 // unsure; otherwise it is what they all said, with the first run's reason.
-func rcCombineIssueAnswers(perRun []map[rcIssueCriterionID]rcIssueJudgeAnswer, id rcIssueCriterionID) (result, detail string) {
+// judgments is how many runs stand behind the result: every run when they
+// agree, none when they do not.
+func rcCombineIssueAnswers(perRun []map[rcIssueCriterionID]rcIssueJudgeAnswer, id rcIssueCriterionID) (result, detail string, judgments int) {
 	if len(perRun) == 0 {
-		return rcEvidenceUnsure, rcIssueJudgeNoAnswer
+		return rcEvidenceUnsure, rcIssueJudgeNoAnswer, 0
 	}
 	first, answered := perRun[0][id]
 	if !answered {
-		return rcEvidenceUnsure, rcIssueJudgeNoAnswer
+		return rcEvidenceUnsure, rcIssueJudgeNoAnswer, 0
 	}
 	for _, run := range perRun[1:] {
 		other, answered := run[id]
 		if !answered {
-			return rcEvidenceUnsure, rcIssueJudgeNoAnswer
+			return rcEvidenceUnsure, rcIssueJudgeNoAnswer, 0
 		}
 		if other.Answer != first.Answer {
-			return rcEvidenceUnsure, fmt.Sprintf("The reviewer's runs disagreed (%s and %s), so this is not settled.", first.Answer, other.Answer)
+			return rcEvidenceUnsure, fmt.Sprintf("The reviewer's runs disagreed (%s and %s), so this is not settled.", first.Answer, other.Answer), 0
 		}
 	}
 	detail = rcClip(strings.Join(strings.Fields(first.Reason), " "), rcIssueDetailMaxRunes)
 	if detail == "" {
 		detail = "The reviewer gave no reason."
 	}
-	return rcIssueResultOf(first.Answer), detail
+	return rcIssueResultOf(first.Answer), detail, len(perRun)
 }
 
 // rcJudgeIssueCriteria judges the review criteria of the linked issues
@@ -369,7 +374,7 @@ func rcJudgeIssueCriteria(ctx context.Context, linked *rcLinkedIssues, diff stri
 			switch criterion.Kind {
 			case rcCriterionReview:
 				if judged {
-					criterionReport.Result, criterionReport.Detail = rcCombineIssueAnswers(perRun, rcIssueCriterionID{Issue: issue.Number, Key: criterion.Key})
+					criterionReport.Result, criterionReport.Detail, criterionReport.Judgments = rcCombineIssueAnswers(perRun, rcIssueCriterionID{Issue: issue.Number, Key: criterion.Key})
 				} else {
 					criterionReport.Detail = rcIssueJudgeFailed
 				}
