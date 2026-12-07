@@ -40,6 +40,10 @@ const (
 	rcFakeBug2Issue = "calc/total.go:6 — Total ranges over xs[1:], so the first element is never added (severity: high)"
 )
 
+// rcFakeIssueJudgeAnswer is the issue judge's answer for issue 12: c1 is
+// covered, c2 is not, and c3 is left unanswered.
+const rcFakeIssueJudgeAnswer = `{"answers":[{"issue":12,"key":"c1","answer":"yes","reason":"calc/calc.go changes Add."},{"issue":12,"key":"c2","answer":"no","reason":"calc/total.go skips the first element."}]}`
+
 // rcFakeBugs maps each seeded bug's issue to the line that shows it.
 var rcFakeBugs = map[string]string{rcFakeBugIssue: rcFakeBugLine, rcFakeBug2Issue: rcFakeBug2Line}
 
@@ -55,6 +59,7 @@ const (
 	rcFakeGroup       = "group"
 	rcFakeHumanize    = "humanize"
 	rcFakeSummary     = "summary"
+	rcFakeIssueJudge  = "issue_criteria"
 	rcFakeTestFinder  = "testfinder"
 	rcFakeTestCheck   = "testcheck"
 	rcFakeUnknown     = "unknown"
@@ -201,6 +206,8 @@ func (f *rcFakeModelServer) classify(req *rcFakeRequest) string {
 		return rcFakeIntent
 	case strings.Contains(system, rcFakePrefix(rcDescriptionSystem)):
 		return rcFakeDescription
+	case strings.Contains(system, rcFakePrefix(rcIssueJudgeSystem)):
+		return rcFakeIssueJudge
 	case strings.Contains(system, rcFakePrefix(rcSweepSystem)):
 		return rcFakeSweep
 	case strings.Contains(system, rcFakePrefix(rcRankSystem)):
@@ -283,6 +290,8 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		return "Changes how Add combines its two arguments.", nil
 	case rcFakeSummary:
 		return "The reviewer read calc/calc.go and calc/total.go.", nil
+	case rcFakeIssueJudge:
+		return rcFakeIssueJudgeAnswer, nil
 	case rcFakeSweep:
 		if f.scenario.Sweep == "none" {
 			return "ISSUES:\n- (none)\n", nil

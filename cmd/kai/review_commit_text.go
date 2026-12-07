@@ -18,6 +18,9 @@ type rcTextReview struct {
 	IntentMatch string
 	// TestSection is the test lane's "Tests" section, "" for none.
 	TestSection string
+	// IssueSection is the "Issue criteria" section for the issues the pull
+	// request is linked to, "" for none (review_commit_issues.go).
+	IssueSection string
 }
 
 // rcWriteTextReview writes the review to out. The "Tests" section is written
@@ -26,10 +29,11 @@ type rcTextReview struct {
 func rcWriteTextReview(out io.Writer, review rcTextReview) {
 	if review.Prose != "" {
 		fmt.Fprintln(out, review.Prose)
-		rcWriteTestSection(out, review.TestSection)
+		rcWriteSection(out, review.TestSection)
 		if review.Note != "" {
 			fmt.Fprintf(out, "\nBottom line: %s\n", review.Note)
 		}
+		rcWriteSection(out, review.IssueSection)
 		return
 	}
 	if review.Note != "" {
@@ -43,15 +47,16 @@ func rcWriteTextReview(out io.Writer, review rcTextReview) {
 			fmt.Fprintf(out, "  • %s\n", risk)
 		}
 	}
-	rcWriteTestSection(out, review.TestSection)
+	rcWriteSection(out, review.TestSection)
+	rcWriteSection(out, review.IssueSection)
 	fmt.Fprintf(out, "\nIntent match: %s\n", review.IntentMatch)
 }
 
-// rcWriteTestSection writes the "Tests" section after a blank line, nothing
-// when there is none.
-func rcWriteTestSection(out io.Writer, testSection string) {
-	if testSection == "" {
+// rcWriteSection writes one of the review's extra sections ("Tests", "Issue
+// criteria") after a blank line, nothing when there is none.
+func rcWriteSection(out io.Writer, section string) {
+	if section == "" {
 		return
 	}
-	fmt.Fprintf(out, "\n%s", testSection)
+	fmt.Fprintf(out, "\n%s", section)
 }
