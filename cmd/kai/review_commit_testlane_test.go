@@ -810,6 +810,8 @@ func TestTheFinderStaysInsideTheProfilesModels(t *testing.T) {
 		rcStageMain:      {Model: "z-ai/glm-5.2"},
 		rcStageSpecTests: {Model: "some/finder-model"},
 	}}
+	mainOffSet := &rcReviewProfile{Stages: map[string]rcStageSetting{rcStageMain: {Model: rcEffortOff}, rcStageSweep: {Model: "z-ai/glm-5.2"}}}
+	noMainSet := &rcReviewProfile{Stages: map[string]rcStageSetting{rcStageSweep: {Model: "z-ai/glm-5.2"}}}
 	for _, testCase := range []struct {
 		name     string
 		profile  *rcReviewProfile
@@ -823,6 +825,8 @@ func TestTheFinderStaysInsideTheProfilesModels(t *testing.T) {
 		{"a profile that names the stage is obeyed", namedSet, "", "some/finder-model", "some/finder-model"},
 		{"the job's own choice is obeyed", openSet, "some/job-model", "some/job-model", "some/job-model"},
 		{"a finder that is off stays off", openSet, "", "", ""},
+		{"a profile whose main model is off keeps the default", mainOffSet, "", finderDefault, finderDefault},
+		{"a profile with no main model keeps the default", noMainSet, "", finderDefault, finderDefault},
 	} {
 		if got := rcTestFinderModel(testCase.profile, testCase.jobModel, testCase.resolved); got != testCase.want {
 			t.Errorf("%s: finder model %q, want %q", testCase.name, got, testCase.want)
@@ -865,5 +869,33 @@ func TestReviewUnderAProfileCallsNoModelOutsideIt(t *testing.T) {
 		if call.Step == rcFakeTestFinder && strings.EqualFold(call.Model, finderDefault) {
 			t.Errorf("the finder called %s, which the profile does not hold", call.Model)
 		}
+	}
+}
+
+// The job's own KAI_SPEC_TESTS_MODEL is obeyed in a whole review under a
+// profile that does not hold that model: the job chose it.
+func TestReviewUnderAProfileObeysTheJobsFinderModel(t *testing.T) {
+	oldRules := rcActiveRules
+	t.Cleanup(func() { rcActiveRules = oldRules })
+	fake := newRcFakeModelServer(t, rcFakeScenario{})
+	fake.root = rcFakeRepo(t)
+	const setModel, jobModel = "z-ai/glm-5.2", "some/job-finder-model"
+	rcFakeReviewEnv(t, fake, setModel, map[string]string{rcStageMain: setModel, rcStageSweep: setModel, rcStageFactcheck: setModel})
+	rulesPath := filepath.Join(t.TempDir(), "kai-review.yaml")
+	if err := os.WriteFile(rulesPath, []byte("rules: [tests]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAI_REVIEW_RULES", rulesPath)
+	t.Setenv("KAI_SPEC_TESTS_MODEL", jobModel)
+	out, err := rcFakeRunReview(t)
+	if err != nil {
+		t.Fatalf("review: %v", err)
+	}
+	var bundle rcTestLaneBundle
+	if err := json.Unmarshal([]byte(out), &bundle); err != nil {
+		t.Fatalf("bundle: %v\n%s", err, out)
+	}
+	if recorded := bundle.Run.Stages[rcStageSpecTests]; recorded == nil || recorded.Model != jobModel {
+		t.Errorf("run record for %s = %+v, want the job's model %s", rcStageSpecTests, recorded, jobModel)
 	}
 }
