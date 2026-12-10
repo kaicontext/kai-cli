@@ -227,9 +227,11 @@ func rcWithSecondFinder(raw string, r rcFinderResult, finders *rcFinderLedger, t
 		fmt.Fprintf(os.Stderr, "  the main finder ended without a review; the second finder's review stands in\n")
 		rcNotePartial(rcPartialFinder2StoodIn)
 		finders.addAll(rcIssuesOf(r.Raw), rcFinderSecond)
+		trace.proposeDraft(rcFinderSecond, r.Model, rcIssuesOf(r.Raw), false)
 		return r.Raw
 	case len(r.Issues) > 0 && rcUsableCoda(raw):
 		before := len(rcIssuesOf(raw))
+		trace.propose(rcFinderSecond, r.Model, r.Issues)
 		merged, matched := rcDraftWithSweepMatched(raw, r.Issues)
 		finders.merged(r.Issues, matched, nil, rcFinderSecond)
 		trace.draftMerge(rcMergeStepFinder2, raw, r.Issues, nil, matched, nil, rcFinderSecond)
@@ -542,6 +544,7 @@ func rcApplyRank(res *rcChallengeResult, ans rcRankAnswer, limit int) (kept, dro
 				why = fmt.Sprintf("outside the %d most important defects of this change", limit)
 			}
 			a.keptReason = a.Reason
+			a.record.rankWhy = why
 			a.Status = rcStatusRefuted
 			a.Reason = rcSelectionSkipPrefix + why
 			dropped++

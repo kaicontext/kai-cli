@@ -91,15 +91,18 @@ type rcMergeRecord struct {
 	// it, which for the merges into the draft and between the sweeps is as
 	// the finder wrote it, tags included; its location; and that line's text
 	// at the reviewed commit.
-	Finders  []string `json:"finders,omitempty"`
-	Text     string   `json:"text"`
-	At       string   `json:"at,omitempty"`
-	LineText string   `json:"lineText,omitempty"`
-	// The bullet it merged into, its location and the allegation it became
-	// (0 when none is found: that bullet was itself dropped unrecorded).
-	Into   string `json:"into"`
-	IntoAt string `json:"intoAt,omitempty"`
-	IntoID int    `json:"intoId,omitempty"`
+	Candidate string   `json:"candidate,omitempty"`
+	Finders   []string `json:"finders,omitempty"`
+	Text      string   `json:"text"`
+	At        string   `json:"at,omitempty"`
+	LineText  string   `json:"lineText,omitempty"`
+	// The bullet it merged into, its candidate, its location and the
+	// allegation it became (0 when none is found: that bullet was itself
+	// dropped unrecorded).
+	Into          string `json:"into"`
+	IntoCandidate string `json:"intoCandidate,omitempty"`
+	IntoAt        string `json:"intoAt,omitempty"`
+	IntoID        int    `json:"intoId,omitempty"`
 	// The rule's detail. The draft merges: the share of the shorter bullet's
 	// substantive words the two share, and those words. The repeat fold: the
 	// opener that marked a repeat, and the content words it shares with its
@@ -178,6 +181,20 @@ type rcStageRecord struct {
 	// MergedRepeats counts, by step, the candidates merged into this one
 	// before the check, through merges of merges.
 	MergedRepeats map[string]int `json:"mergedRepeats,omitempty"`
+	// Candidates are the finder bullets behind this allegation
+	// (review_commit_history.go): the one it was checked as, then every one
+	// merged into it.
+	Candidates []string `json:"candidates,omitempty"`
+
+	// For the candidates' histories only: the batch it was checked in, of
+	// how many; the check's finding, which only a supported allegation
+	// keeps; whether the sweep's withholding refuted it; the allegations of
+	// its vote group; and why the selection left it out.
+	batch, batches int
+	finding        string
+	withheld       bool
+	voteGroup      []int
+	rankWhy        string
 }
 
 // rcCheckVerdict is one check's verdict and reason, and its score as given:
@@ -213,7 +230,7 @@ type rcScoreChange struct {
 // rcCheckRecord is the check's own verdict on one allegation, before
 // anything after it changes Status and Reason.
 func rcCheckRecord(status, reason string, check rcIssueCheck) rcStageRecord {
-	record := rcStageRecord{CheckVerdict: status, CheckReason: reason, CheckImpact: check.Impact}
+	record := rcStageRecord{CheckVerdict: status, CheckReason: reason, CheckImpact: check.Impact, finding: strings.TrimSpace(check.Finding)}
 	if check.Confidence != nil {
 		confidence := *check.Confidence
 		record.Confidence = &confidence
@@ -233,10 +250,27 @@ type rcTrace struct {
 	merges  []rcMergeRecord
 	near    []rcNearMiss
 	grouped []rcGroupFold
+	// The candidates' histories (review_commit_history.go): every finder
+	// bullet in the order proposed, the ids given per finder, and the
+	// published findings as grounded.
+	candidates   []*rcCandidate
+	counts       map[string]int
+	publications []rcPublication
 }
 
 func newRcTrace(readFile func(path string) ([]string, bool)) *rcTrace {
 	return &rcTrace{readFile: readFile, files: map[string][]string{}}
+}
+
+// rcTraceFileReader reads a file at the reviewed commit hash, resolving a
+// partial path the way the gate does (rcRepo.changedPath).
+func rcTraceFileReader(hash string, repo *rcRepo) func(path string) ([]string, bool) {
+	return func(path string) ([]string, bool) {
+		if repo != nil {
+			path = repo.changedPath(path)
+		}
+		return rcFileLines(hash, path)
+	}
 }
 
 // rcMaxLineText bounds a recorded line: a minified file's line is a file.
@@ -312,26 +346,32 @@ func (t *rcTrace) draftMerge(step, draft string, extra, proposed, matched []stri
 		}
 		finders := rcKnownFinders(rcProposersOf(item, by, fallback))
 		at := rcSweepLocation(item)
+		candidate := t.find(item, rcCandPending, finders)
 		if i < len(matched) && matched[i] != "" {
 			words, intoWords := rcDefectWords(item), rcDefectWords(matched[i])
 			overlap := rcWordOverlap(words, intoWords)
-			t.merges = append(t.merges, rcMergeRecord{
+			record := rcMergeRecord{
 				Step: step, Rule: rcMergeRuleSameLine, Finders: finders,
 				Text: text, At: at, LineText: t.lineAt(at),
 				Into: matched[i], IntoAt: rcSweepLocation(matched[i]),
 				Overlap: rcShare(overlap), Shared: rcSharedWords(words, intoWords),
-			})
+			}
+			t.merge(candidate, t.find(matched[i], rcCandDraft, nil), &record)
+			t.merges = append(t.merges, record)
 			continue
 		}
 		similar, found := rcSimilarElsewhere(item, existing)
 		if !found {
+			t.joined(candidate, step, nil)
 			continue
 		}
-		t.near = append(t.near, rcNearMiss{
+		near := rcNearMiss{
 			Step: step, Finders: finders, Text: text, At: at,
 			Similar: similar.item, SimilarAt: similar.at,
 			Overlap: rcShare(similar.overlap), Shared: similar.shared, Distance: similar.distance,
-		})
+		}
+		t.joined(candidate, step, &near)
+		t.near = append(t.near, near)
 	}
 }
 
@@ -397,18 +437,30 @@ func (t *rcTrace) repeatFolds(folds []rcRepeatFold) {
 	if t == nil {
 		return
 	}
+	folded := map[string]string{}
+	var into []string
 	for _, fold := range folds {
 		rule := rcMergeRuleSentence
 		if fold.Opener != "" {
 			rule = rcMergeRuleOpener
 		}
 		intoAt, _ := rcEarlierKey(fold.Into)
-		t.merges = append(t.merges, rcMergeRecord{
+		record := rcMergeRecord{
 			Step: rcMergeStepRepeat, Rule: rule,
 			Text: fold.Item, At: fold.At, LineText: t.lineAt(fold.At),
 			Into: fold.Into, IntoAt: intoAt,
 			Opener: fold.Opener, Shared: fold.Shared,
-		})
+		}
+		t.merge(t.find(fold.Item, rcCandDraft, nil), t.find(fold.Into, rcCandDraft, nil), &record)
+		t.merges = append(t.merges, record)
+		if _, seen := folded[fold.Into]; !seen {
+			into = append(into, fold.Into)
+		}
+		folded[fold.Into] = fold.Folded
+	}
+	// The bullets folded into now list the folded locations.
+	for _, item := range into {
+		t.edit(rcCandDraft, item, folded[item], "the repeat fold listed the locations folded into it")
 	}
 }
 
@@ -427,6 +479,7 @@ func (t *rcTrace) annotate(res *rcChallengeResult, finders *rcFinderLedger) {
 	if t == nil || res == nil {
 		return
 	}
+	candidates := t.claimAllegations(res)
 	allegationOf := rcAllegationIndex(res, t.merges)
 	merged := map[int]map[string]int{}
 	counts := map[string]int{}
@@ -438,7 +491,10 @@ func (t *rcTrace) annotate(res *rcChallengeResult, finders *rcFinderLedger) {
 		if len(record.Finders) == 0 {
 			record.Finders = finders.proposersOf(record.Text)
 		}
-		record.IntoID = allegationOf(record.Into)
+		record.IntoID = t.allegationOfCandidate(record.IntoCandidate)
+		if record.IntoID == 0 {
+			record.IntoID = allegationOf(record.Into)
+		}
 		counts[record.Step]++
 		if record.IntoID == 0 {
 			continue
@@ -452,10 +508,12 @@ func (t *rcTrace) annotate(res *rcChallengeResult, finders *rcFinderLedger) {
 		t.near[i].ID = allegationOf(t.near[i].Text)
 		t.near[i].SimilarID = allegationOf(t.near[i].Similar)
 	}
+	t.checkEvents(res)
 	grouped := rcGroupedInto(res, t.grouped)
 	held := 0
 	for i := range res.Allegations {
 		allegation := &res.Allegations[i]
+		allegation.record.Candidates = candidates[allegation.ID]
 		allegation.rcStageRecord = allegation.record
 		allegation.RankPosition = allegation.rankPos
 		allegation.GroupedInto = grouped[allegation.ID]
@@ -469,6 +527,16 @@ func (t *rcTrace) annotate(res *rcChallengeResult, finders *rcFinderLedger) {
 		Merged: t.merges, NearMisses: t.near}
 	fmt.Fprintf(os.Stderr, "  trace: %d candidate(s) merged before the check, %d near miss(es), %d single-vote hold(s) with 2+ finders\n",
 		len(t.merges), len(t.near), held)
+}
+
+// allegationOfCandidate is the allegation the candidate id became or was
+// merged into, 0 when none or when id names no candidate.
+func (t *rcTrace) allegationOfCandidate(id string) int {
+	candidate := t.byID(id).root()
+	if candidate == nil || candidate.state != rcCandAllegation {
+		return 0
+	}
+	return candidate.allegation
 }
 
 // rcAllegationIndex returns a function giving the allegation a bullet
