@@ -120,6 +120,10 @@ type rcSweepResult struct {
 	Lost []bool
 	// Unswept counts the files past the chunk cap that no sweep read.
 	Unswept int
+	// Merged are the proposals dropped as repeats: within one sweep and
+	// between the two. Only the stage record reads them
+	// (review_commit_trace.go).
+	Merged []rcMergeRecord
 }
 
 // LostChunks is how many chunks no sweep read.
@@ -362,7 +366,7 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 		}(i, files)
 	}
 	wg.Wait()
-	seen := map[string]bool{}
+	seen := map[string]string{} // lower-cased issue → the first issue with it
 	for i, o := range outs {
 		res.Lost[i] = o.err != nil || o.empty
 		if o.err != nil {
@@ -374,10 +378,14 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 			res.Sources = append(res.Sources, rcRowSource(o.source))
 		}
 		for _, is := range o.issues {
-			if key := strings.ToLower(is); !seen[key] {
-				seen[key] = true
-				res.Issues = append(res.Issues, is)
+			key := strings.ToLower(is)
+			if first, ok := seen[key]; ok {
+				res.Merged = append(res.Merged, rcMergeRecord{Step: rcMergeStepWithinSweep, Rule: rcMergeRuleIdentical,
+					Text: is, At: rcSweepLocation(is), Into: first, IntoAt: rcSweepLocation(first)})
+				continue
 			}
+			seen[key] = is
+			res.Issues = append(res.Issues, is)
 		}
 	}
 	// A pass is a sweep that read the diff. Today a blank reply counts as
@@ -612,6 +620,11 @@ func rcSweepLocation(item string) string {
 	return m[1] + ":" + m[2]
 }
 
+// rcSweepLocationParts is rcSweepLocation's path and line.
+func rcSweepLocationParts(item string) (path string, line int, ok bool) {
+	return rcSplitLoc(rcSweepLocation(item))
+}
+
 // rcSweepPaths lists the files a sweep issue set touches, sorted, for logs.
 func rcSweepPaths(issues []string) []string {
 	set := map[string]bool{}
@@ -657,14 +670,14 @@ func rcStartSweep(ctx context.Context, prov provider.Provider, model, intent, ba
 			go func() {
 				s := time.Now()
 				r := rcRunSweepWith(ctx, prov, m2, rcStageSweep2, intent, order, patches)
-				r.By = rcFindersOf(r.Issues, rcFinderSweep2)
+				rcCreditSweep(&r, rcFinderSweep2)
 				fmt.Fprintf(os.Stderr, "  second sweep (%s): %d chunk(s) read in %s, %d failed, %d defect(s) proposed\n",
 					m2, r.Chunks, time.Since(s).Round(time.Second), r.Failed, len(r.Issues))
 				second <- r
 			}()
 		}
 		res := rcRunSweep(ctx, prov, model, intent, order, patches)
-		res.By = rcFindersOf(res.Issues, rcFinderSweep)
+		rcCreditSweep(&res, rcFinderSweep)
 		fmt.Fprintf(os.Stderr, "  sweep: %d chunk(s) read in %s, %d failed, %d defect(s) proposed\n",
 			res.Chunks, time.Since(started).Round(time.Second), res.Failed, len(res.Issues))
 		if second != nil {
@@ -673,6 +686,17 @@ func rcStartSweep(ctx context.Context, prov provider.Provider, model, intent, ba
 		ch <- res
 	}()
 	return ch
+}
+
+// rcCreditSweep names finder as the proposer of a sweep's issues
+// (review_commit_finders.go) and of the repeats it dropped within itself.
+func rcCreditSweep(res *rcSweepResult, finder string) {
+	res.By = rcFindersOf(res.Issues, finder)
+	for i := range res.Merged {
+		if res.Merged[i].Step == rcMergeStepWithinSweep {
+			res.Merged[i].Finders = []string{finder}
+		}
+	}
 }
 
 // rcSweepModel is the sweep's model: the review profile's, else
@@ -706,18 +730,26 @@ func rcIssuesOf(draft string) []string {
 // rcMergeSweeps joins two sweeps over the same hunks: every distinct issue
 // from both, and one set of chunk sources (both chunked the same diff).
 func rcMergeSweeps(a, b rcSweepResult) rcSweepResult {
-	seen := map[string]bool{}
+	seen := map[string]string{} // rcIssueKey → the first issue with it
 	var issues []string
-	for _, is := range append(append([]string(nil), a.Issues...), b.Issues...) {
+	merged := append(append([]rcMergeRecord(nil), a.Merged...), b.Merged...)
+	for i, is := range append(append([]string(nil), a.Issues...), b.Issues...) {
 		k := rcIssueKey(is)
-		if seen[k] {
+		if first, ok := seen[k]; ok {
+			by := a.By
+			if i >= len(a.Issues) {
+				by = b.By
+			}
+			merged = append(merged, rcMergeRecord{Step: rcMergeStepBetweenSweeps, Rule: rcMergeRuleIdentical,
+				Finders: by[rcFinderKeyOnly(is)], Text: is, At: rcSweepLocation(is), Into: first, IntoAt: rcSweepLocation(first)})
 			continue
 		}
-		seen[k] = true
+		seen[k] = is
 		issues = append(issues, is)
 	}
 	out := a
 	out.Issues = issues
+	out.Merged = merged
 	out.Passes = a.Passes + b.Passes
 	out.By = rcUnionFinders(a.By, b.By)
 	if len(out.Sources) == 0 {
