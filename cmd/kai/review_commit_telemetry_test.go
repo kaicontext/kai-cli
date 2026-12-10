@@ -177,11 +177,11 @@ func TestRunTelemetry_EffortAndTruncations(t *testing.T) {
 	sweep := rcCostStage(context.Background(), rcStageSweep)
 	req := provider.Request{Model: "m/s", ReasoningEffort: "high"}
 	for i := 0; i < 2; i++ {
-		if _, err := rcSend(sweep, f, req); err != nil {
+		if _, err := rcSend(sweep, f, req, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := rcSend(rcCostStage(context.Background(), rcStageRank), f, provider.Request{Model: "m/r"}); err != nil {
+	if _, err := rcSend(rcCostStage(context.Background(), rcStageRank), f, provider.Request{Model: "m/r"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	h := rcRunHooks(rcStageMain, agent.Hooks{})
@@ -229,7 +229,7 @@ func TestRunTelemetry_RetriesThroughTheEngine(t *testing.T) {
 	}}
 	if _, err := rcRunAgent(context.Background(), rcStageMain, agent.Options{
 		Workspace: t.TempDir(), Prompt: "review", System: "s", Model: "m/main", Provider: f, ReasoningEffort: "low",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := rcRunSnapshot().Stages[rcStageMain]

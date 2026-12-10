@@ -67,21 +67,30 @@ type rcGroupFold struct {
 	Repeat, Into string
 }
 
+// rcGrouping is what the grouping did: the folds it made, and the model's
+// answer as given, "" when it was not asked.
+type rcGrouping struct {
+	Folds  []rcGroupFold
+	Answer string
+}
+
 // rcGroupDuplicateIssues asks the model which confirmed ISSUES repeat an
-// earlier one and folds them. It returns the review and the folds it made.
-// refs are the tags taken off the draft (rcTakeEarlierTags); a folded
-// repeat's tags move to the finding it is folded into.
-func rcGroupDuplicateIssues(ctx context.Context, prov provider.Provider, model, raw string, refs map[string]string) (string, []rcGroupFold) {
-	return rcGroupRepeats(raw, refs, func(user string) (string, error) {
+// earlier one and folds them. It returns the review and what it did. refs
+// are the tags taken off the draft (rcTakeEarlierTags); a folded repeat's
+// tags move to the finding it is folded into. The call is about the bullets
+// it lists (review_commit_calls.go).
+func rcGroupDuplicateIssues(ctx context.Context, prov provider.Provider, model, raw string, refs map[string]string, callLog *rcCallLog) (string, rcGrouping) {
+	return rcGroupRepeats(raw, refs, func(user string, items []string) (string, error) {
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
+		groupCalls := callLog.about(rcCallSubject{Issues: items})
 		resp, err := rcSend(rcCostStage(cctx, rcCostStageGroup), prov, provider.Request{
 			Model:           model,
 			System:          rcGroupSystem,
 			MaxTokens:       rcGroupMaxTokens,
 			ReasoningEffort: "low",
 			Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: user}}}},
-		})
+		}, groupCalls)
 		if err != nil {
 			return "", err
 		}
@@ -101,15 +110,16 @@ func rcGroupDuplicateIssues(ctx context.Context, prov provider.Provider, model, 
 // rcGroupDuplicateIssuesWith is rcGroupDuplicateIssues with the call as a
 // seam, for tests, returning how many it folded.
 func rcGroupDuplicateIssuesWith(raw string, refs map[string]string, ask func(user string) (string, error)) (string, int) {
-	grouped, folds := rcGroupRepeats(raw, refs, ask)
-	return grouped, len(folds)
+	grouped, grouping := rcGroupRepeats(raw, refs, func(user string, _ []string) (string, error) { return ask(user) })
+	return grouped, len(grouping.Folds)
 }
 
-// rcGroupRepeats is rcGroupDuplicateIssues with the call as a parameter.
-func rcGroupRepeats(raw string, refs map[string]string, ask func(user string) (string, error)) (string, []rcGroupFold) {
+// rcGroupRepeats is rcGroupDuplicateIssues with the call as a parameter:
+// ask is given the question and the bullets it lists.
+func rcGroupRepeats(raw string, refs map[string]string, ask func(user string, items []string) (string, error)) (string, rcGrouping) {
 	i := strings.Index(raw, rcReviewDataMarker)
 	if i < 0 {
-		return raw, nil
+		return raw, rcGrouping{}
 	}
 	head, coda := raw[:i+len(rcReviewDataMarker)], raw[i+len(rcReviewDataMarker):]
 	lines := strings.Split(coda, "\n")
@@ -144,22 +154,24 @@ func rcGroupRepeats(raw string, refs map[string]string, ask func(user string) (s
 		bullets = append(bullets, bullet{line: j, item: item, loc: fmt.Sprintf("%s:%d", path, ln)})
 	}
 	if len(bullets) < 2 {
-		return raw, nil
+		return raw, rcGrouping{}
 	}
 	if len(bullets) > rcGroupMaxIssues {
 		fmt.Fprintf(os.Stderr, "  grouping: %d findings, more than %d; left as they are\n", len(bullets), rcGroupMaxIssues)
-		return raw, nil
+		return raw, rcGrouping{}
 	}
 
 	var user strings.Builder
+	items := make([]string, 0, len(bullets))
 	for n, b := range bullets {
 		fmt.Fprintf(&user, "%d. %s\n", n+1, b.item)
+		items = append(items, b.item)
 	}
-	reply, err := ask(user.String())
+	reply, err := ask(user.String(), items)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "  grouping: the call failed (%v); findings left as they are\n", err)
 		rcNotePartial(rcPartialGroupFailed)
-		return raw, nil
+		return raw, rcGrouping{}
 	}
 
 	// N = M, N later than M, both real, M not itself a repeat.
@@ -186,7 +198,7 @@ func rcGroupRepeats(raw string, refs map[string]string, ask func(user string) (s
 	}
 	if len(into) == 0 {
 		fmt.Fprintf(os.Stderr, "  grouping: %d findings, no repeats (answer %q)\n", len(bullets), rcClip(strings.TrimSpace(reply), 120))
-		return raw, nil
+		return raw, rcGrouping{Answer: reply}
 	}
 	// In order, so the also-lists and the log read the same on every run.
 	repeats := make([]int, 0, len(into))
@@ -233,7 +245,7 @@ func rcGroupRepeats(raw string, refs map[string]string, ask func(user string) (s
 			kept = append(kept, l)
 		}
 	}
-	return rcFoldProse(head, dropped, renamed) + strings.Join(kept, "\n"), folds
+	return rcFoldProse(head, dropped, renamed) + strings.Join(kept, "\n"), rcGrouping{Folds: folds, Answer: reply}
 }
 
 // rcFoldProse does to the read-through what the fold did to ISSUES: each

@@ -437,11 +437,12 @@ func rcStageOf(ctx context.Context) string {
 // rcSend is prov.Send, recorded under ctx's stage. With the set's backups
 // sent, a failing model falls back to them (rcSendOnSet), and the model that
 // answered is recorded; without them there is no failover, so the model asked
-// is the model that answered.
-func rcSend(ctx context.Context, prov provider.Provider, req provider.Request) (provider.Response, error) {
+// is the model that answered. Each model asked is one call in callLog (nil
+// records nothing; review_commit_calls.go).
+func rcSend(ctx context.Context, prov provider.Provider, req provider.Request, callLog *rcCallLog) (provider.Response, error) {
 	stage := rcStageOf(ctx)
 	rcRun.begin(stage, req.Model, req.ReasoningEffort)
-	resp, answered, err := rcSendOnSet(ctx, prov, req, stage)
+	resp, answered, err := rcSendOnSet(ctx, prov, req, stage, callLog)
 	if err == nil && resp.FinishReason == message.FinishReasonMaxTokens {
 		rcRun.truncated(stage)
 	}
@@ -461,13 +462,17 @@ var errRcNoAnswer = errors.New("no model in the set answered")
 
 // rcRunAgent is agent.Run for a review stage: the calls are labelled with the
 // stage, and the engine's hooks report each swap, each turn's answering model
-// and each summary. Hooks already on opts keep firing.
-func rcRunAgent(ctx context.Context, stage string, opts agent.Options) (*agent.Result, error) {
+// and each summary. Hooks already on opts keep firing. The run is one call
+// in callLog, with its turns (nil records nothing; review_commit_calls.go).
+func rcRunAgent(ctx context.Context, stage string, opts agent.Options, callLog *rcCallLog) (*agent.Result, error) {
 	ctx = rcCostStage(ctx, stage)
 	opts.Hooks = rcRunHooks(stage, opts.Hooks)
+	agentCall := callLog.beginAgent(stage, opts)
+	opts.Hooks = agentCall.hooks(opts.Hooks)
 	rcRun.begin(stage, opts.Model, opts.ReasoningEffort)
 	res, err := agent.Run(ctx, opts)
 	rcRun.end(stage, "", err)
+	agentCall.finish(res, err)
 	return res, err
 }
 

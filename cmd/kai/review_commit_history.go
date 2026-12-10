@@ -85,6 +85,9 @@ type rcTraceEvent struct {
 type rcCandidateTrace struct {
 	ID     string `json:"id"`
 	Finder string `json:"finder"`
+	// Pass is the main finder's pass that wrote it: first, or coverage_gate
+	// when the gate's answer replaced the first pass's and added it.
+	Pass string `json:"pass,omitempty"`
 	// Allegation is the allegation it became or, through merges, was merged
 	// into; 0 when neither.
 	Allegation int `json:"allegation,omitempty"`
@@ -118,6 +121,8 @@ type rcTraceAccounting struct {
 // rcCandidate is one finder bullet as the recorder follows it.
 type rcCandidate struct {
 	id, finder string
+	// pass is the main finder's pass that wrote it (rcTrace.mainPass).
+	pass string
 	// text is the bullet as it reads now; proposed as the finder wrote it.
 	text, proposed string
 	state          string
@@ -152,10 +157,20 @@ func (t *rcTrace) proposeDraft(finder, model string, items []string, fromProse b
 		return
 	}
 	for _, item := range items {
-		candidate := t.newCandidate(t.nextID(finder), finder, model, item, rcCandDraft, nil)
+		var details map[string]any
+		pass := ""
+		if finder == rcFinderMain {
+			pass = t.mainPass(item)
+			details = map[string]any{"pass": pass}
+		}
+		candidate := t.newCandidate(t.nextID(finder), finder, model, item, rcCandDraft, details)
+		candidate.pass = pass
 		if fromProse {
 			candidate.add(rcTraceEvent{Stage: rcEventEdited, Action: "taken from the prose: the coda had no ISSUES list"})
 		}
+	}
+	if finder == rcFinderMain {
+		t.firstPassOnly(items)
 	}
 }
 
@@ -474,6 +489,12 @@ func rcAllegationEvents(allegation rcAllegationResult, selection *rcSelectionRec
 	if first := record.FirstCheck; first != nil {
 		details := map[string]any{"reason": first.Reason, "note": "a nearby refutation sent it to a second check"}
 		rcAddScore(details, first.Confidence, first.Impact)
+		if first.Finding != "" {
+			details["finding"] = first.Finding
+		}
+		if evidence := rcEvidenceDetails(first.Evidence); len(evidence) > 0 {
+			details["evidence"] = evidence
+		}
 		out = append(out, rcTraceEvent{Stage: rcEventFactCheck, Action: first.Verdict, Details: details})
 	}
 	switch {
@@ -482,8 +503,8 @@ func rcAllegationEvents(allegation rcAllegationResult, selection *rcSelectionRec
 		out = append(out, rcTraceEvent{Stage: rcEventFactCheck, Action: "not checked", Details: map[string]any{"reason": allegation.Reason}})
 	case record.CheckVerdict != "":
 		details := map[string]any{"reason": record.CheckReason}
-		if record.batches > 0 {
-			details["batch"] = fmt.Sprintf("%d of %d", record.batch, record.batches)
+		if record.CheckBatches > 0 {
+			details["batch"] = fmt.Sprintf("%d of %d", record.CheckBatch, record.CheckBatches)
 		}
 		rcAddScore(details, record.Confidence, record.CheckImpact)
 		if record.finding != "" {
@@ -637,7 +658,7 @@ func (t *rcTrace) finish(res *rcChallengeResult) {
 	}
 	res.Trace = make([]rcCandidateTrace, 0, len(t.candidates))
 	for _, candidate := range t.candidates {
-		res.Trace = append(res.Trace, rcCandidateTrace{ID: candidate.id, Finder: candidate.finder, Allegation: candidate.allegation, End: candidate.end, Events: candidate.events})
+		res.Trace = append(res.Trace, rcCandidateTrace{ID: candidate.id, Finder: candidate.finder, Pass: candidate.pass, Allegation: candidate.allegation, End: candidate.end, Events: candidate.events})
 	}
 	res.TraceAccounting = &accounting
 }

@@ -16,7 +16,14 @@ package main
 //     how many candidates each merge folded into it before the check;
 //   - on the review (challenge.merges), every candidate a merge dropped before
 //     the check, every near miss (an added bullet that would have merged had
-//     it cited the same line as a similar one), and the counts.
+//     it cited the same line as a similar one), the pairs of allegations at
+//     one line that were checked apart and whether any merge compared them,
+//     and the counts.
+//
+// It also carries every candidate's history (review_commit_history.go), what
+// the stages were given and answered (review_commit_trace_inputs.go) and
+// every model call (review_commit_calls.go); the calls' requests and raw
+// answers only with KAI_REVIEW_TRACE_CALLS=1 as well.
 //
 // Off, the bundle is exactly what it was: kai-server stores the whole bundle,
 // and production never sets the flag. On, nothing changes but the record:
@@ -146,6 +153,29 @@ type rcMergeSummary struct {
 	SingleVoteHeldMultiFinder int             `json:"singleVoteHeldMultiFinder"`
 	Merged                    []rcMergeRecord `json:"merged,omitempty"`
 	NearMisses                []rcNearMiss    `json:"nearMisses,omitempty"`
+	// SameLine are the pairs of allegations at one line that were checked
+	// apart, and SameLineNeverCompared how many of them no merge compared.
+	SameLineCount         int              `json:"sameLineCount"`
+	SameLineNeverCompared int              `json:"sameLineNeverCompared"`
+	SameLine              []rcSameLinePair `json:"sameLine,omitempty"`
+}
+
+// rcSameLinePair is two allegations that cite the same line and were checked
+// apart: one defect can stay two candidates this way. Compared is the merge
+// step that compared their words and kept both (their overlap fell short),
+// "" when none did: two bullets of one finder's draft, or two sweep bullets,
+// which only an identical text merges.
+type rcSameLinePair struct {
+	At              string   `json:"at"`
+	First           int      `json:"first"`
+	Second          int      `json:"second"`
+	FirstCandidate  string   `json:"firstCandidate,omitempty"`
+	SecondCandidate string   `json:"secondCandidate,omitempty"`
+	FirstText       string   `json:"firstText"`
+	SecondText      string   `json:"secondText"`
+	Overlap         float64  `json:"overlap"`
+	Shared          []string `json:"shared,omitempty"`
+	Compared        string   `json:"compared,omitempty"`
 }
 
 // rcStageRecord is what the stages after the merges decided about one
@@ -185,31 +215,40 @@ type rcStageRecord struct {
 	// (review_commit_history.go): the one it was checked as, then every one
 	// merged into it.
 	Candidates []string `json:"candidates,omitempty"`
+	// CheckBatch is the batch it was checked in, of CheckBatches, when the
+	// check ran in batches; CheckCalls are the fact-check calls that checked
+	// it, by id in the bundle's calls (review_commit_calls.go).
+	CheckBatch   int   `json:"checkBatch,omitempty"`
+	CheckBatches int   `json:"checkBatches,omitempty"`
+	CheckCalls   []int `json:"checkCalls,omitempty"`
 
-	// For the candidates' histories only: the batch it was checked in, of
-	// how many; the check's finding, which only a supported allegation
-	// keeps; whether the sweep's withholding refuted it; the allegations of
-	// its vote group; and why the selection left it out.
-	batch, batches int
-	finding        string
-	withheld       bool
-	voteGroup      []int
-	rankWhy        string
+	// For the candidates' histories only: the check's finding, which only a
+	// supported allegation keeps; whether the sweep's withholding refuted
+	// it; the allegations of its vote group; and why the selection left it
+	// out.
+	finding   string
+	withheld  bool
+	voteGroup []int
+	rankWhy   string
 }
 
-// rcCheckVerdict is one check's verdict and reason, and its score as given:
-// Confidence (0-10) and Impact, empty when the check gave none.
+// rcCheckVerdict is one check's verdict and reason, its score as given
+// (Confidence 0-10 and Impact, empty when the check gave none), and the
+// finding and evidence it gave.
 type rcCheckVerdict struct {
-	Verdict    string `json:"verdict"`
-	Reason     string `json:"reason,omitempty"`
-	Confidence *int   `json:"confidence,omitempty"`
-	Impact     string `json:"impact,omitempty"`
+	Verdict    string          `json:"verdict"`
+	Reason     string          `json:"reason,omitempty"`
+	Confidence *int            `json:"confidence,omitempty"`
+	Impact     string          `json:"impact,omitempty"`
+	Finding    string          `json:"finding,omitempty"`
+	Evidence   []rcCitationRef `json:"evidence,omitempty"`
 }
 
-// checkVerdict is the record's check: its verdict, reason and score, kept as
-// the first check when a second check replaces them.
-func (record rcStageRecord) checkVerdict() *rcCheckVerdict {
-	verdict := &rcCheckVerdict{Verdict: record.CheckVerdict, Reason: record.CheckReason, Impact: record.CheckImpact}
+// checkVerdict is the record's check, with the evidence it cited: kept as
+// the first check when a second check replaces it.
+func (record rcStageRecord) checkVerdict(evidence []rcCitationRef) *rcCheckVerdict {
+	verdict := &rcCheckVerdict{Verdict: record.CheckVerdict, Reason: record.CheckReason, Impact: record.CheckImpact,
+		Finding: record.finding, Evidence: append([]rcCitationRef(nil), evidence...)}
 	if record.Confidence != nil {
 		confidence := *record.Confidence
 		verdict.Confidence = &confidence
@@ -250,6 +289,15 @@ type rcTrace struct {
 	merges  []rcMergeRecord
 	near    []rcNearMiss
 	grouped []rcGroupFold
+	// compared are the pairs of candidates a draft merge compared and kept
+	// apart, by their ids in order, with the step.
+	compared map[[2]string]string
+	// What the stages were given and answered (review_commit_trace_inputs.go).
+	intent      string
+	diffCuts    []rcDiffCut
+	gate        *rcCoverageGateRecord
+	firstPass   []string
+	groupAnswer string
 	// The candidates' histories (review_commit_history.go): every finder
 	// bullet in the order proposed, the ids given per finder, and the
 	// published findings as grounded.
@@ -259,7 +307,7 @@ type rcTrace struct {
 }
 
 func newRcTrace(readFile func(path string) ([]string, bool)) *rcTrace {
-	return &rcTrace{readFile: readFile, files: map[string][]string{}}
+	return &rcTrace{readFile: readFile, files: map[string][]string{}, compared: map[[2]string]string{}}
 }
 
 // rcTraceFileReader reads a file at the reviewed commit hash, resolving a
@@ -360,6 +408,7 @@ func (t *rcTrace) draftMerge(step, draft string, extra, proposed, matched []stri
 			t.merges = append(t.merges, record)
 			continue
 		}
+		t.noteCompared(step, candidate, item, existing)
 		similar, found := rcSimilarElsewhere(item, existing)
 		if !found {
 			t.joined(candidate, step, nil)
@@ -373,6 +422,78 @@ func (t *rcTrace) draftMerge(step, draft string, extra, proposed, matched []stri
 		t.joined(candidate, step, &near)
 		t.near = append(t.near, near)
 	}
+}
+
+// noteCompared records that step compared item, a candidate it added, with
+// each bullet of existing at the same line, and kept them apart.
+func (t *rcTrace) noteCompared(step string, candidate *rcCandidate, item string, existing []string) {
+	at := rcSweepLocation(item)
+	if candidate == nil || at == "" {
+		return
+	}
+	for _, other := range existing {
+		if rcSweepLocation(other) != at {
+			continue
+		}
+		if into := t.find(other, rcCandDraft, nil); into != nil {
+			t.compared[rcCandidatePair(candidate.id, into.id)] = step
+		}
+	}
+}
+
+// rcCandidatePair is two candidate ids in order, as a key.
+func rcCandidatePair(first, second string) [2]string {
+	if second < first {
+		first, second = second, first
+	}
+	return [2]string{first, second}
+}
+
+// sameLine is the pairs of allegations that cite the same line, with
+// whether a merge compared them. candidates are each allegation's
+// candidates, its own first.
+func (t *rcTrace) sameLine(res *rcChallengeResult, candidates map[int][]string) []rcSameLinePair {
+	type located struct {
+		id   int
+		text string
+	}
+	byLine := map[string][]located{}
+	var lines []string
+	for _, allegation := range res.Allegations {
+		text := rcCheckText(allegation)
+		at := rcSweepLocation(text)
+		if at == "" {
+			continue
+		}
+		if _, seen := byLine[at]; !seen {
+			lines = append(lines, at)
+		}
+		byLine[at] = append(byLine[at], located{id: allegation.ID, text: text})
+	}
+	var pairs []rcSameLinePair
+	for _, at := range lines {
+		here := byLine[at]
+		for i := 0; i < len(here); i++ {
+			for j := i + 1; j < len(here); j++ {
+				first, second := here[i], here[j]
+				words, otherWords := rcDefectWords(first.text), rcDefectWords(second.text)
+				overlap := rcWordOverlap(words, otherWords)
+				pair := rcSameLinePair{At: at, First: first.id, Second: second.id, FirstText: first.text, SecondText: second.text,
+					Overlap: rcShare(overlap), Shared: rcSharedWords(words, otherWords)}
+				if own := candidates[first.id]; len(own) > 0 {
+					pair.FirstCandidate = own[0]
+				}
+				if own := candidates[second.id]; len(own) > 0 {
+					pair.SecondCandidate = own[0]
+				}
+				if pair.FirstCandidate != "" && pair.SecondCandidate != "" {
+					pair.Compared = t.compared[rcCandidatePair(pair.FirstCandidate, pair.SecondCandidate)]
+				}
+				pairs = append(pairs, pair)
+			}
+		}
+	}
+	return pairs
 }
 
 // rcSimilarBullet is an existing bullet like a new one, at another line.
@@ -464,14 +585,6 @@ func (t *rcTrace) repeatFolds(folds []rcRepeatFold) {
 	}
 }
 
-// groupFolds records the grouping step's folds (rcGroupDuplicateIssues).
-func (t *rcTrace) groupFolds(folds []rcGroupFold) {
-	if t == nil {
-		return
-	}
-	t.grouped = append(t.grouped, folds...)
-}
-
 // annotate writes the stage record into res, which the bundle then carries:
 // each allegation's own record, the merges, and their counts. finders names
 // the bullets the repeat fold dropped. Run last, after the grouping step.
@@ -510,6 +623,7 @@ func (t *rcTrace) annotate(res *rcChallengeResult, finders *rcFinderLedger) {
 	}
 	t.checkEvents(res)
 	grouped := rcGroupedInto(res, t.grouped)
+	t.annotateInputs(res, grouped)
 	held := 0
 	for i := range res.Allegations {
 		allegation := &res.Allegations[i]
@@ -523,10 +637,17 @@ func (t *rcTrace) annotate(res *rcChallengeResult, finders *rcFinderLedger) {
 			held++
 		}
 	}
+	sameLine := t.sameLine(res, candidates)
+	neverCompared := 0
+	for _, pair := range sameLine {
+		if pair.Compared == "" {
+			neverCompared++
+		}
+	}
 	res.Merges = &rcMergeSummary{Counts: counts, NearMissCount: len(t.near), SingleVoteHeldMultiFinder: held,
-		Merged: t.merges, NearMisses: t.near}
-	fmt.Fprintf(os.Stderr, "  trace: %d candidate(s) merged before the check, %d near miss(es), %d single-vote hold(s) with 2+ finders\n",
-		len(t.merges), len(t.near), held)
+		Merged: t.merges, NearMisses: t.near, SameLineCount: len(sameLine), SameLineNeverCompared: neverCompared, SameLine: sameLine}
+	fmt.Fprintf(os.Stderr, "  trace: %d candidate(s) merged before the check, %d near miss(es), %d single-vote hold(s) with 2+ finders, %d same-line pair(s) checked apart (%d never compared)\n",
+		len(t.merges), len(t.near), held, len(sameLine), neverCompared)
 }
 
 // allegationOfCandidate is the allegation the candidate id became or was

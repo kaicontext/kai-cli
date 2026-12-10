@@ -144,15 +144,15 @@ func TestGroupingCallLeavesRoomToReason(t *testing.T) {
 		req = r
 		return provider.Response{Parts: []message.ContentPart{message.TextContent{Text: reply}}, OutputTokens: 400}, nil
 	}}
-	if got, folds := rcGroupDuplicateIssues(context.Background(), prov, "z-ai/glm-5.2", raw, nil); len(folds) != 0 || got != raw {
-		t.Errorf("an empty answer changed the review: %d", len(folds))
+	if got, grouping := rcGroupDuplicateIssues(context.Background(), prov, "z-ai/glm-5.2", raw, nil, nil); len(grouping.Folds) != 0 || got != raw {
+		t.Errorf("an empty answer changed the review: %d", len(grouping.Folds))
 	}
 	if req.MaxTokens < 4096 || req.ReasoningEffort != "low" {
 		t.Errorf("max tokens %d, effort %q: no room to reason and answer", req.MaxTokens, req.ReasoningEffort)
 	}
 	reply = "2 = 1"
-	if _, folds := rcGroupDuplicateIssues(context.Background(), prov, "z-ai/glm-5.2", raw, nil); len(folds) != 1 {
-		t.Errorf("folded %d, want 1", len(folds))
+	if _, grouping := rcGroupDuplicateIssues(context.Background(), prov, "z-ai/glm-5.2", raw, nil, nil); len(grouping.Folds) != 1 || grouping.Answer != reply {
+		t.Errorf("folded %d with answer %q, want 1 and %q", len(grouping.Folds), grouping.Answer, reply)
 	}
 }
 
