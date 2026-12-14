@@ -101,7 +101,11 @@ func rcRunBatches(ctx context.Context, prov provider.Provider, model, prose stri
 
 // KAI_REVIEW_FACTCHECK_WARM=off restores the old fan-out: every batch at once,
 // each with only its own evidence.
-var rcFactcheckWarm = !strings.EqualFold(strings.TrimSpace(os.Getenv("KAI_REVIEW_FACTCHECK_WARM")), "off")
+var rcFactcheckWarm = rcFactcheckWarmFromEnv()
+
+func rcFactcheckWarmFromEnv() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("KAI_REVIEW_FACTCHECK_WARM")), "off")
+}
 
 // rcWarmBatches reports whether to warm the cache with the first of n batches.
 // Warming can add a round of calls, so it is skipped when the review's
@@ -124,9 +128,6 @@ func rcWarmBatches(ctx context.Context, n int) bool {
 // has processed it: batches sent together each paid for the evidence in full.
 func rcRunBatchesWarm(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox) ([]*rcChallengeResult, []error) {
 	results, errs := rcRunBatchesN(ctx, prov, model, prose, decisions, 0, batches[:1], sources, extra, sandbox, 1)
-	if len(batches) == 1 {
-		return results, errs
-	}
 	rest, restErrs := rcRunBatchesN(ctx, prov, model, prose, decisions, -1, batches[1:], sources, extra, sandbox, rcChallengeBatchParallel)
 	return append(results, rest...), append(errs, restErrs...)
 }
