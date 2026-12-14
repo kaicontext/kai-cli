@@ -144,7 +144,14 @@ func TestRetriedSinglesReuseTheSharedEvidence(t *testing.T) {
 			if strings.TrimSpace(text[:i]) != prefix {
 				t.Fatalf("size %d: a call's evidence differs from the first call's:\n%s", size, text)
 			}
-			if strings.Count(text[i:], "— defect ") == 1 {
+			// The prompt repeats each allegation, so count distinct ones.
+			named := 0
+			for _, d := range []string{"defect a1", "defect a2", "defect b1", "defect b2"} {
+				if strings.Contains(text[i:], d) {
+					named++
+				}
+			}
+			if named == 1 {
 				singles++
 			}
 		}
