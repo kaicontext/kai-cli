@@ -125,6 +125,28 @@ func rcAuthorContext(subject, body string, isMerge bool, rangeSubjects, rangeBod
 	return strings.TrimSpace(b.String())
 }
 
+// rcAuthorContextHeading opens the AUTHOR CONTEXT block in every prompt that
+// carries it.
+const rcAuthorContextHeading = "AUTHOR CONTEXT (the author's original pull request description and commit messages, verbatim):\n"
+
+// rcAuthorContextBlock is the author's own account of the change as every
+// review stage reads it: the pull request description and the commit
+// messages exactly as written (rcWithPRDescription over rcAuthorContext),
+// never a model's rephrasing of them. One block for every stage, so the
+// finders, the sweeps, the selection and the rewording all test against the
+// same words, and a review run twice reads the same thing twice. Empty when
+// the author wrote nothing.
+func rcAuthorContextBlock(authorContext string) string {
+	text := strings.TrimSpace(authorContext)
+	if text == "" {
+		return ""
+	}
+	if len(text) > rcMaxAuthorContextBytes {
+		text = text[:rcMaxAuthorContextBytes] + "\n... (context truncated)"
+	}
+	return rcAuthorContextHeading + text + "\n\n"
+}
+
 // ---------------------------------------------------------------------------
 // Branch
 

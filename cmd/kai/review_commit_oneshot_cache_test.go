@@ -48,9 +48,8 @@ func TestOneShotCallsSendNoCacheBreakpoint(t *testing.T) {
 		name string
 		call func(p provider.Provider)
 	}{
-		{"intent", func(p provider.Provider) { _, _ = rcInferIntent(ctx, p, model, "subject", "body", "diff") }},
 		{"description", func(p provider.Provider) { _, _ = rcWriteDescription(ctx, p, model, "author", "diff") }},
-		{"sweep", func(p provider.Provider) { rcRunSweep(ctx, p, model, "intent", order, patches) }},
+		{"sweep", func(p provider.Provider) { rcRunSweep(ctx, p, model, "author", order, patches) }},
 		{"sweep2", func(p provider.Provider) { rcRunSweepWith(ctx, p, model, rcStageSweep2, "", order, patches) }},
 	}
 	for _, on := range []bool{true, false} {

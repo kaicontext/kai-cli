@@ -74,7 +74,6 @@ const (
 
 	// Recorded only: alone they do not make a review partial.
 	rcPartialFailover          = "failover"
-	rcPartialIntentEmpty       = "intent_empty"
 	rcPartialGroupFailed       = "group_failed"
 	rcPartialHumanizeFailed    = "humanize_failed"
 	rcPartialDescriptionFailed = "description_failed"
@@ -89,7 +88,6 @@ const rcPartialMinTurns = 3
 // themselves make a review partial.
 var rcPartialNoteOnly = map[string]bool{
 	rcPartialFailover:          true,
-	rcPartialIntentEmpty:       true,
 	rcPartialGroupFailed:       true,
 	rcPartialHumanizeFailed:    true,
 	rcPartialDescriptionFailed: true,

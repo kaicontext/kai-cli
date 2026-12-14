@@ -13,7 +13,7 @@ package main
 // call is made and the bundle is byte for byte what it was. With it set:
 //   - each criterion of kind "review" is judged against the diff (yes, no or
 //     unsure, with a reason) by rcIssueJudgeAgreeingRuns independent calls
-//     on the intent stage's model, and is met only when they all say yes;
+//     on the main stage's model, and is met only when they all say yes;
 //   - a criterion of kind "test" is not judged: it is met only by a run where
 //     the named test passes on the head and a run where it fails on the base,
 //     and this review runs no tests (see rcIssueTestNotChecked);
