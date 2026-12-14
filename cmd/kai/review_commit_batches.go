@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kaicontext/kai-engine/finding"
 	"github.com/kaicontext/kai-engine/provider"
@@ -52,10 +53,14 @@ func rcChallengeBatches(ctx context.Context, prov provider.Provider, model, draf
 func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, gateWork *rcGateWork) (*rcChallengeResult, error) {
 	prose, issues, decisions, _, _, _ := rcParseReviewOutput(draft)
 	gateWork.add(len(issues), 0, 0)
-	sources, extra = rcSharedEvidence(sources, extra, issues)
 	if len(issues) <= rcChallengeBatchSize {
 		if len(issues) > 0 || len(decisions) > 0 {
 			gateWork.add(0, 1, 0)
+		}
+		// The one call already sent this evidence, so its retries reuse it
+		// from the cache; per-allegation extras would miss it.
+		if rcFactcheckWarm {
+			sources, extra = rcSharedEvidence(sources, extra, issues)
 		}
 		res, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, issues), sandbox)
 		if err == nil || len(issues) < 2 || ctx.Err() != nil {
@@ -75,7 +80,15 @@ func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, d
 	}
 	fmt.Fprintf(os.Stderr, "  challenge: %d allegations in %d batches\n", len(issues), len(batches))
 	gateWork.add(0, len(batches), 0)
-	results, errs := rcRunBatchesWarm(ctx, prov, model, prose, decisions, batches, sources, extra, sandbox)
+	var results []*rcChallengeResult
+	var errs []error
+	if rcWarmBatches(ctx, len(batches)) {
+		// Retries below get the same shared evidence, already in the cache.
+		sources, extra = rcSharedEvidence(sources, extra, issues)
+		results, errs = rcRunBatchesWarm(ctx, prov, model, prose, decisions, batches, sources, extra, sandbox)
+	} else {
+		results, errs = rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox)
+	}
 	batches, results, errs = rcRetryFailedBatches(ctx, prov, model, prose, decisions, batches, results, errs, sources, extra, sandbox, gateWork)
 	return rcMergeBatches(batches, decisions, results, errs)
 }
@@ -84,6 +97,25 @@ func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, d
 // for none) also carries the draft's decisions.
 func rcRunBatches(ctx context.Context, prov provider.Provider, model, prose string, decisions []string, decisionsAt int, batches [][]string, sources, extra []rcSource, sandbox *rcShellSandbox) ([]*rcChallengeResult, []error) {
 	return rcRunBatchesN(ctx, prov, model, prose, decisions, decisionsAt, batches, sources, extra, sandbox, rcChallengeBatchParallel)
+}
+
+// KAI_REVIEW_FACTCHECK_WARM=off restores the old fan-out: every batch at once,
+// each with only its own evidence.
+var rcFactcheckWarm = !strings.EqualFold(strings.TrimSpace(os.Getenv("KAI_REVIEW_FACTCHECK_WARM")), "off")
+
+// rcWarmBatches reports whether to warm the cache with the first of n batches.
+// Warming can add a round of calls, so it is skipped when the review's
+// deadline leaves too little time for the rounds it needs.
+func rcWarmBatches(ctx context.Context, n int) bool {
+	if !rcFactcheckWarm || n < 2 {
+		return false
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return true
+	}
+	rounds := 1 + (n-1+rcChallengeBatchParallel-1)/rcChallengeBatchParallel
+	return time.Until(dl) >= time.Duration(rounds)*rcChallengeCallTimeout(ctx)
 }
 
 // rcRunBatchesWarm checks the first batch alone, with the decisions, then the
