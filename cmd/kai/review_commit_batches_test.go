@@ -91,6 +91,95 @@ func TestBatchesShareOneEvidencePrefix(t *testing.T) {
 	}
 }
 
+// rcBatchRequests runs the draft's batches against a provider that fails
+// every call and returns the request texts, in the order they were sent.
+func rcBatchRequests(t *testing.T, ctx context.Context, draft string, extra []rcSource) []string {
+	t.Helper()
+	var mu sync.Mutex
+	var texts []string
+	p := rcChallengeProvider{send: func(_ context.Context, req provider.Request) (provider.Response, error) {
+		mu.Lock()
+		texts = append(texts, rcRequestText(req))
+		mu.Unlock()
+		return provider.Response{}, errors.New("not answered")
+	}}
+	_, _ = rcChallengeBatchesRaw(ctx, p, "test", draft, rcCDSources, extra, nil)
+	return texts
+}
+
+var rcABExtra = []rcSource{
+	rcRowSource("+++ b/a.go\n+chunk for a"),
+	rcRowSource("+++ b/b.go\n+chunk for b"),
+}
+
+// With KAI_REVIEW_FACTCHECK_WARM=off each batch gets only its own evidence,
+// as before the warm-up.
+func TestFactcheckWarmOffKeepsPerBatchEvidence(t *testing.T) {
+	defer func(n int, w bool) { rcChallengeBatchSize, rcFactcheckWarm = n, w }(rcChallengeBatchSize, rcFactcheckWarm)
+	rcChallengeBatchSize, rcFactcheckWarm = 1, false
+	texts := rcBatchRequests(t, context.Background(), rcTestReview("a.go:1 — the first defect", "b.go:1 — the second defect"), rcABExtra)
+	if len(texts) != 2 {
+		t.Fatalf("requests = %d, want one per batch", len(texts))
+	}
+	for _, text := range texts {
+		if strings.Contains(text, "chunk for a") == strings.Contains(text, "chunk for b") {
+			t.Fatalf("want exactly the batch's own chunk:\n%s", text)
+		}
+	}
+}
+
+// One-allegation retries send the same evidence as the calls before them, so
+// they reuse it from the cache: in batches, and after a single failed call.
+func TestRetriedSinglesReuseTheSharedEvidence(t *testing.T) {
+	defer func(n int) { rcChallengeBatchSize = n }(rcChallengeBatchSize)
+	for _, size := range []int{2, 5} {
+		rcChallengeBatchSize = size
+		draft := rcTestReview("a.go:1 — defect a1", "a.go:2 — defect a2", "b.go:1 — defect b1", "b.go:2 — defect b2")
+		texts := rcBatchRequests(t, context.Background(), draft, rcABExtra)
+		singles := 0
+		// Up to the prose's end: a sub-draft rejoins it with its own spacing.
+		prefix := strings.TrimSpace(texts[0][:strings.Index(texts[0], rcReviewDataMarker)])
+		for _, text := range texts {
+			i := strings.Index(text, rcReviewDataMarker)
+			if strings.TrimSpace(text[:i]) != prefix {
+				t.Fatalf("size %d: a call's evidence differs from the first call's:\n%s", size, text)
+			}
+			if strings.Count(text[i:], "— defect ") == 1 {
+				singles++
+			}
+		}
+		if singles != 4 || !strings.Contains(prefix, "chunk for a") || !strings.Contains(prefix, "chunk for b") {
+			t.Fatalf("size %d: singles = %d, want 4 carrying both files' chunks", size, singles)
+		}
+	}
+}
+
+// The warm-up is skipped when the review's deadline cannot fit the extra
+// round it may add, and when there is nothing to warm for.
+func TestWarmBatchesRespectsTheDeadline(t *testing.T) {
+	call := rcChallengeCallTimeout(context.Background())
+	for _, c := range []struct {
+		n    int
+		left time.Duration
+		want bool
+	}{
+		{1, time.Hour, false},
+		{2, 2*call + time.Minute, true},
+		{2, 2*call - time.Minute, false},
+		{6, 3*call + time.Minute, true},
+		{6, 3*call - time.Minute, false},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), c.left)
+		if got := rcWarmBatches(ctx, c.n); got != c.want {
+			t.Errorf("n=%d left=%v: warm = %v, want %v", c.n, c.left, got, c.want)
+		}
+		cancel()
+	}
+	if !rcWarmBatches(context.Background(), 2) {
+		t.Error("no deadline: want warm")
+	}
+}
+
 // When the named files' extras do not all fit, nothing is shared and each
 // batch selects its own, as before.
 func TestSharedEvidenceFallsBackWhenItDoesNotFit(t *testing.T) {

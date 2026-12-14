@@ -138,6 +138,13 @@ const (
 	rcChallengeTimeoutLookup = 5 * time.Minute
 )
 
+func rcChallengeCallTimeout(ctx context.Context) time.Duration {
+	if rcRepoFrom(ctx) != nil {
+		return rcChallengeTimeoutLookup
+	}
+	return rcChallengeTimeout
+}
+
 // rcTruncationNote is sent after an answer hits rcChallengeMaxTokens. The cut-off
 // reply is dropped, not replayed: it may end in a half-written tool call.
 const rcTruncationNote = "Your previous reply was cut off at the output limit and has been discarded. Do not repeat your earlier reasoning. Submit the complete answer now via submit_review, keeping each reason and finding short. This is the only retry."
@@ -684,11 +691,7 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 	// This is a publication gate: failure must not fall back to the unchecked
 	// draft. Bound the extra call, and propagate cancellation from the caller.
 	repo := rcRepoFrom(ctx)
-	timeout := rcChallengeTimeout
-	if repo != nil {
-		timeout = rcChallengeTimeoutLookup
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, rcChallengeCallTimeout(ctx))
 	defer cancel()
 	// Batches run side by side over one shared source list, and a lookup or
 	// experiment appends to it: give this call its own copy.
