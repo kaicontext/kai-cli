@@ -17,56 +17,61 @@ func rcFailingGate() rcChallengeProvider {
 	}}
 }
 
-func rcGateCounts(t *testing.T) map[string]int {
-	t.Helper()
-	run := rcRunSnapshot()
-	gateStage := run.Stages[rcGateStage(context.Background())]
-	if gateStage == nil {
-		t.Fatal("the run report has no fact-check stage")
-	}
-	return gateStage.Counts
-}
-
-// A draft split into batches reports its allegations, its first-pass calls,
+// A draft split into batches counts its allegations, its first-pass calls,
 // and the allegations re-checked one at a time after their batch failed.
-func TestFactcheckCountsBatchesAndRetries(t *testing.T) {
-	rcRunStart(rcRisk{}, rcProfileNone, nil)
+func TestGateWorkCountsBatchesAndRetries(t *testing.T) {
 	var issues []string
 	for i := 1; i <= 7; i++ {
 		issues = append(issues, "a.go:"+strconv.Itoa(i)+" — defect "+strconv.Itoa(i))
 	}
-	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(issues...), rcCDSources, nil, nil) // every call fails; only the counts matter
-	gateCounts := rcGateCounts(t)
-	want := map[string]int{rcWorkAllegations: 7, rcWorkBatches: 2, rcWorkRetried: 7}
-	for name, n := range want {
-		if gateCounts[name] != n {
-			t.Errorf("%s = %d, want %d (counts %v)", name, gateCounts[name], n, gateCounts)
-		}
+	gateWork := &rcGateWork{}
+	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(issues...), rcCDSources, nil, nil, gateWork) // every call fails; only the counts matter
+	if want := (rcGateWork{Allegations: 7, Batches: 2, Retried: 7}); *gateWork != want {
+		t.Fatalf("gate work = %+v, want %+v", *gateWork, want)
 	}
 }
 
-// A draft that fits one call reports one batch, and no retries when it
+// A draft that fits one call counts one batch, and no retries when it
 // answers.
-func TestFactcheckCountsOneCall(t *testing.T) {
-	rcRunStart(rcRisk{}, rcProfileNone, nil)
+func TestGateWorkCountsOneCall(t *testing.T) {
 	answeringGate := rcChallengeProvider{send: func(_ context.Context, req provider.Request) (provider.Response, error) {
 		return rcSubmit(t, rcAnswerFor(req)), nil
 	}}
-	if _, err := rcChallengeBatchesRaw(context.Background(), answeringGate, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil); err != nil {
+	gateWork := &rcGateWork{}
+	if _, err := rcChallengeBatchesRaw(context.Background(), answeringGate, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil, gateWork); err != nil {
 		t.Fatal(err)
 	}
-	gateCounts := rcGateCounts(t)
-	if gateCounts[rcWorkAllegations] != len(rcCDIssues) || gateCounts[rcWorkBatches] != 1 || gateCounts[rcWorkRetried] != 0 {
-		t.Fatalf("counts = %v, want %d allegations in 1 batch, none retried", gateCounts, len(rcCDIssues))
+	if want := (rcGateWork{Allegations: len(rcCDIssues), Batches: 1}); *gateWork != want {
+		t.Fatalf("gate work = %+v, want %+v", *gateWork, want)
 	}
 }
 
-// A one-call draft whose call fails reports its allegations as retried.
-func TestFactcheckCountsOneCallRetried(t *testing.T) {
-	rcRunStart(rcRisk{}, rcProfileNone, nil)
-	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil) // every call fails; only the counts matter
-	if gateCounts := rcGateCounts(t); gateCounts[rcWorkBatches] != 1 || gateCounts[rcWorkRetried] != len(rcCDIssues) {
-		t.Fatalf("counts = %v, want 1 batch and %d retried", gateCounts, len(rcCDIssues))
+// A one-call draft whose call fails counts its allegations as retried.
+func TestGateWorkCountsOneCallRetried(t *testing.T) {
+	gateWork := &rcGateWork{}
+	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil, gateWork) // every call fails; only the counts matter
+	if want := (rcGateWork{Allegations: len(rcCDIssues), Batches: 1, Retried: len(rcCDIssues)}); *gateWork != want {
+		t.Fatalf("gate work = %+v, want %+v", *gateWork, want)
+	}
+}
+
+// The gate work lands in the recorder it is given, under the stage it names;
+// a nil gate work or recorder records nothing and does not panic.
+func TestGateWorkRecord(t *testing.T) {
+	runRecorder := &rcRunRecorder{}
+	gateWork := &rcGateWork{Allegations: 7, Batches: 2}
+	gateWork.record(runRecorder, rcStageFactcheck)
+	gateWork.record(runRecorder, rcStageFactcheck)
+	gateCounts := runRecorder.report.Stages[rcStageFactcheck].Counts
+	if want := map[string]int{rcWorkAllegations: 14, rcWorkBatches: 4}; len(gateCounts) != len(want) || gateCounts[rcWorkAllegations] != 14 || gateCounts[rcWorkBatches] != 4 {
+		t.Fatalf("counts = %v, want %v (a zero count is left out)", gateCounts, want)
+	}
+	var nilGateWork *rcGateWork
+	nilGateWork.add(1, 1, 1)
+	nilGateWork.record(runRecorder, rcStageFactcheck)
+	gateWork.record(nil, rcStageFactcheck)
+	if runRecorder.report.Stages[rcStageFactcheck].Counts[rcWorkAllegations] != 14 {
+		t.Fatal("a nil gate work changed the counts")
 	}
 }
 
