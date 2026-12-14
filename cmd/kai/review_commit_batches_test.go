@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -163,27 +164,86 @@ func TestRetriedSinglesReuseTheSharedEvidence(t *testing.T) {
 
 // The warm-up is skipped when the review's deadline cannot fit the extra
 // round it may add, and when there is nothing to warm for.
+// A call takes up to 3 minutes, 5 with repository lookups; 2 batches need two
+// rounds and 6 need three.
 func TestWarmBatchesRespectsTheDeadline(t *testing.T) {
-	call := rcChallengeCallTimeout(context.Background())
+	plain, grounded := context.Background(), rcWithRepo(context.Background(), &rcRepo{})
 	for _, c := range []struct {
+		base context.Context
 		n    int
 		left time.Duration
 		want bool
 	}{
-		{1, time.Hour, false},
-		{2, 2*call + time.Minute, true},
-		{2, 2*call - time.Minute, false},
-		{6, 3*call + time.Minute, true},
-		{6, 3*call - time.Minute, false},
+		{plain, 1, time.Hour, false},
+		{plain, 2, 7 * time.Minute, true},
+		{plain, 2, 5 * time.Minute, false},
+		{plain, 6, 10 * time.Minute, true},
+		{plain, 6, 8 * time.Minute, false},
+		{grounded, 2, 11 * time.Minute, true},
+		{grounded, 2, 9 * time.Minute, false},
+		{grounded, 6, 16 * time.Minute, true},
+		{grounded, 6, 14 * time.Minute, false},
 	} {
-		ctx, cancel := context.WithTimeout(context.Background(), c.left)
+		ctx, cancel := context.WithTimeout(c.base, c.left)
 		if got := rcWarmBatches(ctx, c.n); got != c.want {
-			t.Errorf("n=%d left=%v: warm = %v, want %v", c.n, c.left, got, c.want)
+			t.Errorf("repo=%v n=%d left=%v: warm = %v, want %v", rcRepoFrom(c.base) != nil, c.n, c.left, got, c.want)
 		}
 		cancel()
 	}
 	if !rcWarmBatches(context.Background(), 2) {
 		t.Error("no deadline: want warm")
+	}
+}
+
+// The kill switch is read from KAI_REVIEW_FACTCHECK_WARM; only "off" turns
+// the warm-up off.
+func TestFactcheckWarmEnv(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "on": true, "off": false, " OFF ": false} {
+		t.Setenv("KAI_REVIEW_FACTCHECK_WARM", v)
+		if got := rcFactcheckWarmFromEnv(); got != want {
+			t.Errorf("KAI_REVIEW_FACTCHECK_WARM=%q: warm = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// After the warm batch, the rest run rcChallengeBatchParallel at a time.
+func TestBatchesAfterTheWarmOneRunSideBySide(t *testing.T) {
+	defer func(n int) { rcChallengeBatchSize = n }(rcChallengeBatchSize)
+	rcChallengeBatchSize = 1
+	var mu sync.Mutex
+	running, peak := 0, 0
+	full := make(chan struct{})
+	p := rcChallengeProvider{send: func(_ context.Context, req provider.Request) (provider.Response, error) {
+		if strings.Contains(rcRequestText(req), "defect 1") {
+			return provider.Response{}, errors.New("not answered")
+		}
+		mu.Lock()
+		running++
+		if running > peak {
+			peak = running
+		}
+		if running == rcChallengeBatchParallel {
+			close(full)
+		}
+		mu.Unlock()
+		// Each call holds its slot until every slot is taken, so a narrower
+		// fan-out never reaches the peak and the test fails on the timeout.
+		select {
+		case <-full:
+		case <-time.After(2 * time.Second):
+		}
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return provider.Response{}, errors.New("not answered")
+	}}
+	var issues []string
+	for i := 1; i <= 1+rcChallengeBatchParallel; i++ {
+		issues = append(issues, "a.go:"+strconv.Itoa(i)+" — defect "+strconv.Itoa(i))
+	}
+	_, _ = rcChallengeBatchesRaw(context.Background(), p, "test", rcTestReview(issues...), rcCDSources, nil, nil)
+	if peak != rcChallengeBatchParallel {
+		t.Fatalf("peak concurrency after the warm batch = %d, want %d", peak, rcChallengeBatchParallel)
 	}
 }
 
