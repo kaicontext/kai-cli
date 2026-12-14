@@ -30,6 +30,15 @@ var (
 	rcChallengeBatchParallel = 4
 )
 
+// The fact-check's work counts in the run report: allegations checked,
+// first-pass calls they went out in, and allegations re-checked one at a time
+// after their call failed.
+const (
+	rcWorkAllegations = "allegations"
+	rcWorkBatches     = "batches"
+	rcWorkRetried     = "retried"
+)
+
 // rcChallengeBatches checks the draft's allegations in batches of at most
 // rcChallengeBatchSize and assembles one review from the results. A draft that
 // fits in one batch takes exactly the old path.
@@ -49,12 +58,18 @@ func rcChallengeBatches(ctx context.Context, prov provider.Provider, model, draf
 // many, without reconciling verdicts across batches.
 func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
 	prose, issues, decisions, _, _, _ := rcParseReviewOutput(draft)
+	stage := rcGateStage(ctx)
+	rcRun.count(stage, rcWorkAllegations, len(issues))
 	if len(issues) <= rcChallengeBatchSize {
+		if len(issues) > 0 || len(decisions) > 0 {
+			rcRun.count(stage, rcWorkBatches, 1)
+		}
 		res, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, issues), sandbox)
 		if err == nil || len(issues) < 2 || ctx.Err() != nil {
 			return res, err
 		}
 		fmt.Fprintf(os.Stderr, "  challenge: the check failed (%v); re-checking its %d allegations one at a time\n", err, len(issues))
+		rcRun.count(stage, rcWorkRetried, len(issues))
 		batches := rcSingles(issues)
 		results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox)
 		return rcMergeBatches(batches, decisions, results, errs)
@@ -66,6 +81,7 @@ func rcChallengeBatchesRaw(ctx context.Context, prov provider.Provider, model, d
 		batches = append(batches, issues[lo:hi])
 	}
 	fmt.Fprintf(os.Stderr, "  challenge: %d allegations in %d batches\n", len(issues), len(batches))
+	rcRun.count(stage, rcWorkBatches, len(batches))
 	results, errs := rcRunBatches(ctx, prov, model, prose, decisions, 0, batches, sources, extra, sandbox)
 	batches, results, errs = rcRetryFailedBatches(ctx, prov, model, prose, decisions, batches, results, errs, sources, extra, sandbox)
 	return rcMergeBatches(batches, decisions, results, errs)
@@ -128,6 +144,7 @@ func rcRetryFailedBatches(ctx context.Context, prov provider.Provider, model, pr
 	if len(singles) == 0 {
 		return batches, results, errs
 	}
+	rcRun.count(rcGateStage(ctx), rcWorkRetried, len(singles))
 	// The first pass may have failed because the provider asked us to ease off;
 	// re-check at lower concurrency, after a pause when that was the cause.
 	for i, batch := range batches {

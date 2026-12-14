@@ -85,6 +85,10 @@ type rcRunStage struct {
 	// Truncations counts answers cut off at the output-token limit
 	// (finish reason max_tokens): one-shot calls and agent turns alike.
 	Truncations int `json:"truncations,omitempty"`
+	// Counts is the stage's own measure of its work, by name: the
+	// fact-check's allegations, batches and retried allegations. Omitted
+	// when the stage counted nothing.
+	Counts map[string]int `json:"counts,omitempty"`
 
 	inflight  int
 	busy      time.Duration
@@ -337,6 +341,20 @@ func (r *rcRunRecorder) retried(stage string) {
 	r.stage(stage, "").Retries++
 }
 
+// count adds n to one of the stage's work counts (rcRunStage.Counts).
+func (r *rcRunRecorder) count(stage, name string, n int) {
+	if n <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.stage(stage, "")
+	if st.Counts == nil {
+		st.Counts = map[string]int{}
+	}
+	st.Counts[name] += n
+}
+
 // truncated counts one answer cut off at the output-token limit.
 func (r *rcRunRecorder) truncated(stage string) {
 	r.mu.Lock()
@@ -406,6 +424,12 @@ func rcRunSnapshot() *rcRunReport {
 	out.Stages = make(map[string]*rcRunStage, len(src.Stages))
 	for name, st := range src.Stages {
 		c := *st
+		if st.Counts != nil {
+			c.Counts = make(map[string]int, len(st.Counts))
+			for name, n := range st.Counts {
+				c.Counts[name] = n
+			}
+		}
 		busy := c.busy
 		if c.inflight > 0 {
 			busy += now.Sub(c.busySince)
