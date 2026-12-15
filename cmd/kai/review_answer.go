@@ -22,7 +22,8 @@ package main
 //
 // The same job also runs a task the control plane names instead of a reply:
 // an input with its own system prompt and user turn, answered as written
-// (review_answer_task.go).
+// (review_answer_task.go), or a review summary to return as the shape of the
+// code (review_answer_summary.go).
 
 import (
 	"context"
@@ -95,6 +96,11 @@ type rcAnswerInput struct {
 	System    string `json:"system,omitempty"`
 	MaxTokens int    `json:"max_tokens,omitempty"`
 	NoLookups bool   `json:"no_lookups,omitempty"`
+	// Summary makes the task a review summary to return as the shape of the
+	// code, and Commit names the commit that review read
+	// (review_answer_summary.go).
+	Summary *rcSummary `json:"summary,omitempty"`
+	Commit  string     `json:"commit,omitempty"`
 }
 
 // rcAnswerOutput is what the command writes.
@@ -251,6 +257,32 @@ func rcSendAnswer(ctx context.Context, prov provider.Provider, req provider.Requ
 	return rcSendOnSet(ctx, prov, req, rcStageOf(ctx))
 }
 
+// rcRunAnswerSummary runs a summary task against this clone: samples are
+// read at the commit the review read, and the rewrite is one model call with
+// no lookups.
+func rcRunAnswerSummary(ctx context.Context, prov provider.Provider, model string, repo *rcRepo, head string, input rcAnswerInput) (*rcAnswerOutput, error) {
+	resolve := func(revision string) (string, error) {
+		out, err := exec.Command("git", "rev-parse", "--verify", "--quiet", "--end-of-options", revision+"^{commit}").Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	readLines := func(string) ([]string, bool) { return nil, false }
+	if commit, ok := rcSummaryCommit(input.Commit, head, resolve); ok {
+		readLines = func(file string) ([]string, bool) { return rcFileLines(commit, file) }
+	} else {
+		fmt.Fprintf(os.Stderr, "  summary: the reviewed commit %q is not in this clone, so no code is sampled\n", input.Commit)
+	}
+	ask := func(ctx context.Context, prompt string) (string, string, error) {
+		rewriteInput := input
+		rewriteInput.Question, rewriteInput.NoLookups = prompt, true
+		answered, err := rcAnswerFinding(ctx, prov, model, repo, rewriteInput)
+		if err != nil {
+			return "", "", err
+		}
+		return answered.Answer, answered.Model, nil
+	}
+	return rcAnswerSummary(ctx, ask, readLines, input)
+}
+
 func rcAnswerBaseCommit(base string) (string, error) {
 	base = strings.TrimSpace(base)
 	if base == "" {
@@ -347,7 +379,13 @@ func runReviewAnswer(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	repo := rcNewRepo(baseHash, hash, hash)
-	output, err := rcAnswerFinding(ctx, prov, rcAnswerModel(answerModel, reviewModel), repo, input)
+	model := rcAnswerModel(answerModel, reviewModel)
+	var output *rcAnswerOutput
+	if input.Summary != nil {
+		output, err = rcRunAnswerSummary(ctx, prov, model, repo, hash, input)
+	} else {
+		output, err = rcAnswerFinding(ctx, prov, model, repo, input)
+	}
 	if err != nil {
 		return err
 	}

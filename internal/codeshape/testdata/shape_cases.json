@@ -1,0 +1,282 @@
+{
+ "cases": [
+  {
+   "name": "go call with literals",
+   "ext": ".go",
+   "lines": [
+    "\tif cents \u003c= 0 {",
+    "\t\treturn errors.New(\"amount must be positive\")",
+    "\t}",
+    "\t// Acme Corp asked for the retry on 2026-01-04",
+    "\tkey := \"sk_live_abc123\"",
+    "\tresp, err := client.Post(\"https://billing.acme.internal/charge\", key, cents) // no timeout",
+    "\tfor i := 0; i \u003c maxRetries; i++ { total += 10 * time.Millisecond }",
+    "\tvar r = 'x'; q := `raw \\d+ text`; _ = HTTPClient{}; const MAX_SIZE = 0x1F"
+   ],
+   "prose": [
+    "`client.Post(\"https://billing.acme.internal/charge\", key)` is called with no timeout in `internal/billing/charge.go:15`.",
+    "Charge calls client.Post and ignores maxRetries; the client has no timeout.",
+    "See `charge.go` and `total/count`."
+   ],
+   "rewrite_code": [
+    "\treply, err := client.Post(\"https://billing.acme.internal/charge\", token, cents)",
+    "\tkey := \"sk_live_abc123\" // Acme Corp asked for the retry on 2026-01-04",
+    "\twait := 10ms + maxRetries"
+   ],
+   "rewrite_prose": [
+    "The client has no timeout, so client.Post( blocks; maxRetries and MAX_SIZE are ignored.",
+    "It sends sk_live_abc123 to https://billing.acme.internal/charge.",
+    "amount must be positive is returned when cents is zero."
+   ],
+   "want_lines": [
+    "\tif v1 \u003c= 0 {",
+    "\t\treturn v2.fn1(\"…\")",
+    "\t}",
+    "\t// …",
+    "\tv3 := \"…\"",
+    "\tv4, v5 := v6.fn2(\"…\", v3, v1) // …",
+    "\tfor v7 := 0; v7 \u003c v8; v7++ { v9 += 10 * v10.T1 }",
+    "\tvar v11 = 'x'; v12 := `…`; _ = T2{}; const C1 = 0x1F"
+   ],
+   "want_prose": [
+    "`v6.fn2(\"…\", v3)` is called with no timeout in `internal/billing/charge.go:15`.",
+    "Charge calls v6.fn2 and ignores v8; the client has no timeout.",
+    "See `charge.go` and `v9/v13`."
+   ],
+   "want_ban": [
+    "HTTPClient",
+    "MAX_SIZE",
+    "Millisecond",
+    "New",
+    "Post",
+    "cents",
+    "client",
+    "count",
+    "errors",
+    "maxRetries",
+    "sk_live_abc123",
+    "time",
+    "total",
+    "Acme Corp asked for the retry on 2026-01-04",
+    "https://billing.acme.internal/charge",
+    "amount must be positive",
+    "raw \\d+ text"
+   ],
+   "want_rewrite_code": [
+    "\treply, err := v6.fn2(\"…\", token, v1)",
+    "\tkey := \"…\" // …",
+    "\twait := 10ms + v8"
+   ],
+   "want_rewrite_prose": [
+    "The client has no timeout, so v6.fn2( blocks; v8 and C1 are ignored.",
+    "It sends … to ….",
+    "… is returned when cents is zero."
+   ]
+  },
+  {
+   "name": "python with hash comments",
+   "ext": ".py",
+   "lines": [
+    "def charge_card(customer_id, amount):",
+    "    # never log the card number here",
+    "    token = os.environ['STRIPE_SECRET']",
+    "    response = requests.post(f\"{BASE_URL}/charges\", data={'amount': amount}, timeout=None)  # hangs forever",
+    "    return response.json()['id'] if response.ok else None",
+    "    \"\"\"A docstring that opens here and keeps going"
+   ],
+   "prose": [
+    "`charge_card` passes `timeout=None` to `requests.post`.",
+    "The customer_id is never validated."
+   ],
+   "rewrite_code": [
+    "    token = os.environ['STRIPE_SECRET']",
+    "    reply = http.post(f\"{BASE_URL}/charges\")"
+   ],
+   "rewrite_prose": [
+    "charge_card reads STRIPE_SECRET and never log the card number here."
+   ],
+   "want_lines": [
+    "def fn1(v1, v2):",
+    "    # …",
+    "    v3 = v4.v5['…']",
+    "    v6 = v7.fn2(v8\"…\", v9={'…': v2}, v10=None)  # …",
+    "    return v6.fn3()['…'] if v6.v11 else None",
+    "    \"\"\"…"
+   ],
+   "want_prose": [
+    "`fn1` passes `v10=None` to `v7.fn2`.",
+    "The v1 is never validated."
+   ],
+   "want_ban": [
+    "STRIPE_SECRET",
+    "amount",
+    "charge_card",
+    "customer_id",
+    "environ",
+    "json",
+    "post",
+    "requests",
+    "timeout",
+    "token",
+    "A docstring that opens here and keeps going",
+    "never log the card number here",
+    "{BASE_URL}/charges"
+   ],
+   "want_rewrite_code": [
+    "    v3 = os.v5['…']",
+    "    reply = http.fn2(f\"…\")"
+   ],
+   "want_rewrite_prose": [
+    "fn1 reads … and …."
+   ]
+  },
+  {
+   "name": "yaml config values",
+   "ext": ".yml",
+   "lines": [
+    "database:",
+    "  host: db.internal.acme.com   # primary",
+    "  port: 5432",
+    "  password: \"hunter2-very-secret\"",
+    "  - name: replica-east",
+    "  enabled: true",
+    "export API_TOKEN=abcdef123456"
+   ],
+   "prose": [
+    "`host` points at the primary."
+   ],
+   "rewrite_code": [
+    "  host: db.internal.acme.com",
+    "  password: \"hunter2-very-secret\""
+   ],
+   "rewrite_prose": [
+    "The password hunter2-very-secret is in the file."
+   ],
+   "want_lines": [
+    "v1:",
+    "  v2: … # …",
+    "  v3: 5432",
+    "  v4: \"…\"",
+    "  - v5: …",
+    "  v6: true",
+    "export C1=…"
+   ],
+   "want_prose": [
+    "`v2` points at the primary."
+   ],
+   "want_ban": [
+    "API_TOKEN",
+    "abcdef123456",
+    "database",
+    "enabled",
+    "host",
+    "name",
+    "password",
+    "port",
+    "db.internal.acme.com",
+    "hunter2-very-secret",
+    "replica-east"
+   ],
+   "want_rewrite_code": [
+    "  v2: …",
+    "  v4: \"…\""
+   ],
+   "want_rewrite_prose": [
+    "The password … is in the file."
+   ]
+  },
+  {
+   "name": "sql and block comments",
+   "ext": ".sql",
+   "lines": [
+    "SELECT user_id, email FROM accounts WHERE email LIKE '%@acme.com' -- internal users only",
+    "UPDATE accounts SET plan_tier = 'enterprise' WHERE user_id = 42"
+   ],
+   "prose": [
+    "The `plan_tier` update has no `WHERE` on tenant."
+   ],
+   "rewrite_code": [
+    "SELECT user_id FROM accounts WHERE email LIKE '%@acme.com'"
+   ],
+   "rewrite_prose": [
+    "accounts rows for %@acme.com are returned; plan_tier is set."
+   ],
+   "want_lines": [
+    "SELECT v1, v2 FROM v3 WHERE v2 LIKE '…' -- …",
+    "UPDATE v3 SET v4 = '…' WHERE v1 = 42"
+   ],
+   "want_prose": [
+    "The `v4` update has no `WHERE` on tenant."
+   ],
+   "want_ban": [
+    "accounts",
+    "email",
+    "enterprise",
+    "plan_tier",
+    "user_id",
+    "%@acme.com"
+   ],
+   "want_rewrite_code": [
+    "SELECT v1 FROM v3 WHERE v2 LIKE '…'"
+   ],
+   "want_rewrite_prose": [
+    "accounts rows for … are returned; v4 is set."
+   ]
+  },
+  {
+   "name": "typescript block comment",
+   "ext": ".ts",
+   "lines": [
+    "/* loads the tenant's billing profile */",
+    " * continues the explanation of the profile",
+    "export async function loadProfile(tenantId: string): Promise\u003cBillingProfile\u003e {",
+    "  const url = `${API_ROOT}/tenants/${tenantId}/billing`; // see docs: https://internal.acme.dev/billing",
+    "  return (await fetch(url, { headers: { 'X-Api-Key': apiKey } })).json();",
+    "}"
+   ],
+   "prose": [
+    "`loadProfile` sends `apiKey` in a header to `API_ROOT`."
+   ],
+   "rewrite_code": [
+    "  const url = `${API_ROOT}/tenants/${tenantId}/billing`;"
+   ],
+   "rewrite_prose": [
+    "loadProfile uses BillingProfile and X-Api-Key."
+   ],
+   "want_lines": [
+    "/* … */",
+    " * …",
+    "export async function fn1(v1: string): T1\u003cT2\u003e {",
+    "  const v2 = `…`; // …",
+    "  return (await fn2(v2, { v3: { '…': v4 } })).fn3();",
+    "}"
+   ],
+   "want_prose": [
+    "`fn1` sends `v4` in a header to `C1`."
+   ],
+   "want_ban": [
+    "API_ROOT",
+    "BillingProfile",
+    "Promise",
+    "apiKey",
+    "fetch",
+    "headers",
+    "json",
+    "loadProfile",
+    "tenantId",
+    "url",
+    "see docs: https://internal.acme.dev/billing",
+    "continues the explanation of the profile",
+    "${API_ROOT}/tenants/${tenantId}/billing",
+    "loads the tenant's billing profile",
+    "X-Api-Key"
+   ],
+   "want_rewrite_code": [
+    "  const v2 = `…`;"
+   ],
+   "want_rewrite_prose": [
+    "fn1 uses T2 and …."
+   ]
+  }
+ ]
+}
