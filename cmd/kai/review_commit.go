@@ -1580,7 +1580,9 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		if rcSaveCheckInputOn() {
 			checkInput = rcNewCheckInput(publicationCtx, gateModel, raw, checkSources, extra, sandbox != nil, sw.Issues)
 		}
-		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox)
+		gateWork := &rcGateWork{}
+		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, gateWork)
+		gateWork.record(rcRun, rcGateStage(publicationCtx))
 		if err == nil {
 			res.CheckInput = checkInput
 			if n := rcWithholdUnsettledSweep(res, sw.Issues); n > 0 {

@@ -630,13 +630,14 @@ func rcResponseText(resp provider.Response) string {
 // does not exist gets ONE correction round; whatever is still unresolvable
 // afterwards makes its allegation unresolved — it never withholds the review.
 func rcChallengeReview(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
-	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox)
+	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox, nil)
 }
 
 // rcChallengeReviewWith is rcChallengeReview with extra, per-file sources —
 // the diff sweep's chunks — that each batch receives only when its
-// allegations name a file the source covers.
-func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
+// allegations name a file the source covers. It adds the check's work to
+// gateWork, which may be nil.
+func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, gateWork *rcGateWork) (*rcChallengeResult, error) {
 	// A decision that names no stake never reaches the check or the score
 	// (review_commit_stakes.go).
 	if d, n := rcDropStakelessDecisions(draft); n > 0 {
@@ -660,7 +661,7 @@ func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, d
 	// One root cause is one allegation: repeats fold into the bullet they
 	// repeat, as "(also: …)" locations, before anything is checked.
 	draft, _ = rcMergeDuplicateIssues(draft)
-	res, err := rcChallengeBatches(ctx, prov, model, draft, sources, extra, sandbox)
+	res, err := rcChallengeBatches(ctx, prov, model, draft, sources, extra, sandbox, gateWork)
 	if err != nil || len(speculative) == 0 {
 		return res, err
 	}
