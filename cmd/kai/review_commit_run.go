@@ -12,7 +12,7 @@ package main
 //
 // Every model call a review makes goes through one of two doors, and both
 // record here:
-//   - rcSend, for the one-shot calls (intent, sweep, the fact-check, rank,
+//   - rcSend, for the one-shot calls (sweep, the fact-check, rank,
 //     humanize, the description, grouping, conclusions, the fast draft);
 //   - rcRunAgent, for the agent runs (main, the coverage gate, finder2, the
 //     specialists), through the engine's OnModelSwap, OnTurnTiming and
@@ -247,7 +247,7 @@ func rcRunStageModels(stageModels map[string]string, jsonOut bool) map[string]st
 	out[rcCostStageCoverageGate] = stageModels[rcStageMain]
 	out[rcCostStageGroup] = stageModels[rcStageFactcheck]
 	if jsonOut {
-		out[rcCostStageDescription] = stageModels[rcStageIntent]
+		out[rcCostStageDescription] = stageModels[rcStageMain]
 	} else {
 		out[rcCostStageDescription] = ""
 	}

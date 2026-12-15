@@ -40,14 +40,6 @@ import (
 // findings inbox stores.
 const maxReviewCommitDiffBytes = 120 * 1024
 
-// rcInferIntentSystem reconstructs a commit's goal from its message + diff (one
-// focused call), mirroring kit verify-commit's intent reconstruction.
-const rcInferIntentSystem = "You reconstruct the INTENT of a merged pull request from its commit message and its diff. " +
-	"Write the intent as a short specification of the desired end-state — what the change is supposed to ACHIEVE, not a " +
-	"summary of which lines changed. 2 to 6 sentences. Be FAITHFUL to the author, not stricter than they were. Treat the " +
-	"commit message as the source of truth for the goal; the diff is only evidence. Output only the intent prose: no " +
-	"preamble, no markdown headers, no fences."
-
 // rcNitDefinition is the one definition of a nit, shared word for word by the
 // reviewer, the sweep and the selection step, so what one stage writes as a
 // nit the next one reads as a nit.
@@ -72,7 +64,7 @@ const rcNitDefinition = "A NIT is a real defect that cannot change behaviour: a 
 //     replies on falkordb-browser#2108;
 //   - an outside rate endorsed without a search: kai-server#126 shipped a 5%
 //     surcharge (2026-08-31).
-const rcReviewSystem = `You are reviewing a merged commit from its AUTHOR CONTEXT, INTENT and DIFF, with read-only tools and nobody to ask; the review is your whole output.
+const rcReviewSystem = `You are reviewing a merged commit from its AUTHOR CONTEXT and DIFF, with read-only tools and nobody to ask; the review is your whole output.
 
 HOW TO SPEND YOUR TURNS. You have about 30 turns plus 3 per changed file, at most 72 (on a re-review, the budget RE-REVIEW FOCUS states); missed defects mostly sit in unopened files, so do not stop with turns unused. Lookups in one turn run in parallel: batch them. CHANGED SYMBOLS and WHERE THESE LIVE are searches already run. In order:
 1. Read each changed hunk inside its whole function (kai_view).
@@ -396,10 +388,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	stated := rcStatedIntent(subject, isMerge, rangeSubjects)
 	title := rcTitle(subject, isMerge, rangeSubjects)
 	authorContext := rcWithPRDescription(rcAuthorContext(subject, body, isMerge, rangeSubjects, rangeBodies))
-	intentBody := body
+	// The fast pass's COMMIT MESSAGE body: for a merge, the commits it brings in.
+	commitMessageBody := body
 	if isMerge && len(rangeSubjects) > 0 {
-		intentBody = authorContext
-		fmt.Fprintf(os.Stderr, "  merge commit: intent taken from %d commit(s) in %s..%s\n",
+		commitMessageBody = authorContext
+		fmt.Fprintf(os.Stderr, "  merge commit: author context taken from %d commit(s) in %s..%s\n",
 			len(rangeSubjects), reviewCommitBase, rcShort(hash))
 	}
 	diff, rawDiff := rcCommitDiff(reviewCommitBase, ref, maxReviewCommitDiffBytes)
@@ -517,7 +510,6 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	stageModels := map[string]string{
 		rcStageQuickDraft:     rcFastModel(model, provKind),
 		rcStageQuickFactcheck: rcFastChallengeModel(model),
-		rcStageIntent:         rcStageModel(rcStageIntent, model),
 		rcStageMain:           model,
 		rcStageSweep:          rcSweepModel(model),
 		rcStageFactcheck:      rcChallengeModel(model),
@@ -577,7 +569,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// Not on a local review: it is a call the person paying did not ask for,
 	// and there is no pull request yet to describe.
 	if reviewCommitFormat == "json" && !reviewCommitLocal && rcDescriptionEnabled(rcActiveDescriptionSetting(), os.Getenv("KAI_REVIEW_DESCRIPTION")) {
-		collectDescription = rcStartDescription(ctx, prov, rcStageModel(rcStageIntent, model), authorContext, diff)
+		collectDescription = rcStartDescription(ctx, prov, model, authorContext, diff)
 	} else if reviewCommitFormat == "json" && !reviewCommitLocal {
 		fmt.Fprintf(os.Stderr, "  description: off (turn on with description: on in %s, or the repository's setting)\n", rcRulesPath)
 	}
@@ -587,10 +579,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// nothing below is called.
 	var collectIssueCriteria func(time.Duration) *rcIssueCriteriaReport
 	if linkedIssues := rcLinkedIssuesFromEnv(); linkedIssues != nil && !fast && !reviewCommitLocal {
-		issueJudgeModel := rcStageModel(rcStageIntent, model)
 		fmt.Fprintf(os.Stderr, "  issue criteria: %d linked issue(s), %d review criterion(s) to judge (model %s)\n",
-			len(linkedIssues.Issues), rcReviewCriteriaCount(linkedIssues), issueJudgeModel)
-		issueJudgeAsk := rcIssueJudgeAsk(prov, issueJudgeModel, rcStageEffort(rcStageIntent))
+			len(linkedIssues.Issues), rcReviewCriteriaCount(linkedIssues), model)
+		issueJudgeAsk := rcIssueJudgeAsk(prov, model, rcStageEffort(rcStageMain))
 		collectIssueCriteria = rcStartIssueCriteria(ctx, linkedIssues, diff, issueJudgeAsk, os.Stderr)
 	}
 
@@ -616,26 +607,14 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "  fast pass: one call over the diff, no graph (draft model %s, challenge model %s, budget %s)…\n",
 			fastModel, rcFastChallengeModel(model), rcFastHardDeadline)
 		phase := time.Now()
-		raw, challenge, err = rcRunFastReview(ctx, prov, fastModel, rcFastChallengeModel(model), repoRoot, authorContext, stated, intentBody, diff, changedPaths)
+		raw, challenge, err = rcRunFastReview(ctx, prov, fastModel, rcFastChallengeModel(model), repoRoot, authorContext, stated, commitMessageBody, diff, changedPaths)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "  timing: fast-review=%s\n", time.Since(phase).Round(time.Second))
 	} else {
-		intentModel := rcStageModel(rcStageIntent, model)
-		fmt.Fprintf(os.Stderr, "  reconstructing intent (model %s)…\n", intentModel)
-		phase := time.Now()
-		intent, ierr := rcInferIntent(ctx, prov, intentModel, stated, intentBody, diff)
-		if ierr != nil {
-			return fmt.Errorf("infer intent: %w", ierr)
-		}
-		if strings.TrimSpace(intent) == "" {
-			rcNotePartial(rcPartialIntentEmpty)
-		}
-		fmt.Fprintf(os.Stderr, "  timing: intent=%s\n", time.Since(phase).Round(time.Second))
-
 		fmt.Fprintf(os.Stderr, "  reviewing against the graph…\n\n")
-		phase = time.Now()
+		phase := time.Now()
 		hosts := rcNewHostsBlock(rcNewHosts(hash, rawDiff, rcPathsOf(files), rcFilesMentioningHost))
 		// A re-review is sized to what changed since the previous review
 		// (review_commit_rescope.go); nil covers the whole change.
@@ -653,7 +632,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 				chain = rcReCheckBaseChain(rcPriorFromEnv(), rcPathsOf(files), asGraphDB(set.Primary().DB), set.Primary().Path)
 			}
 		}
-		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain))
+		sweep := rcStartSweep(ctx, prov, model, authorContext, reviewCommitBase, ref, rcSweepFocus(focus, chain))
 		// The publication gate reads the reviewed commit to settle what the
 		// reviewer's own tool results do not show (review_commit_repo.go).
 		gateCtx := rcWithRepo(ctx, rcNewRepo(reviewCommitBase, ref, hash))
@@ -682,7 +661,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			RawDiff:         rawDiff,
 			RunAgent:        rcRunAgent,
 		})
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane)
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane)
 		if err != nil {
 			return err
 		}
@@ -1015,37 +994,6 @@ func rcReviewProvider() (provider.Provider, string, provider.Kind, error) {
 	return prov, reviewModel, provider.FromEnv(base, token, cfg.Planner.Model).Kind, nil
 }
 
-func rcInferIntent(ctx context.Context, prov provider.Provider, model, subject, body, diff string) (string, error) {
-	var in strings.Builder
-	in.WriteString("COMMIT MESSAGE:\n")
-	in.WriteString(strings.TrimSpace(subject))
-	if strings.TrimSpace(body) != "" {
-		in.WriteString("\n\n")
-		in.WriteString(strings.TrimSpace(body))
-	}
-	in.WriteString("\n\nDIFF:\n")
-	in.WriteString(diff)
-
-	resp, err := rcSend(rcCostStage(ctx, rcStageIntent), prov, provider.Request{
-		Model:           model,
-		System:          rcInferIntentSystem,
-		MaxTokens:       rcTokensFor(600, rcStageEffort(rcStageIntent)),
-		ReasoningEffort: rcStageEffort(rcStageIntent),
-		Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: in.String()}}}},
-		NoCache:         rcOneShotNoCache,
-	})
-	if err != nil {
-		return "", err
-	}
-	var out strings.Builder
-	for _, p := range resp.Parts {
-		if t, ok := p.(message.TextContent); ok {
-			out.WriteString(t.Text)
-		}
-	}
-	return out.String(), nil
-}
-
 // rcRepoIdentity resolves the repository the review is about, as an
 // "owner/name" GitHub slug.
 //
@@ -1107,7 +1055,7 @@ func rcRepoHeader(repo string) string {
 // focus, when not nil, is a re-review's files to read again
 // (review_commit_rescope.go): the turn budget and the coverage gate are sized
 // to it rather than to every changed file.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane) (string, *rcIncomplete, error) {
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, authorContext, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1119,14 +1067,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// this is the name. Omitted entirely when it cannot be resolved — an
 	// unnamed boundary is recoverable, a confidently wrong one is not.
 	user.WriteString(rcRepoHeader(rcRepoIdentity(primary.Path)))
-	if sc := strings.TrimSpace(sourceContext); sc != "" {
-		if len(sc) > rcMaxAuthorContextBytes {
-			sc = sc[:rcMaxAuthorContextBytes] + "\n... (context truncated)"
-		}
-		user.WriteString("AUTHOR CONTEXT (the change author's own description):\n")
-		user.WriteString(sc)
-		user.WriteString("\n\n")
-	}
+	user.WriteString(rcAuthorContextBlock(authorContext))
 	// Hand the reviewer the diff's own added/changed symbols up front. The
 	// PR#89 dogfood run burned its entire time budget grepping for
 	// SendUsageWarning — a name sitting in the diff it had been given —
@@ -1215,9 +1156,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	user.WriteString(hosts)
 	user.WriteString(rcReviewHints(diff))
 	user.WriteString(rcRulesBlock(changed))
-	user.WriteString("INTENT:\n")
-	user.WriteString(strings.TrimSpace(intent))
-	user.WriteString("\n\nDIFF:\n")
+	user.WriteString("DIFF:\n")
 	if strings.TrimSpace(diff) == "" {
 		user.WriteString("(no changes)\n")
 	} else {
@@ -1595,7 +1534,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		// The check settled what is true; the selection step chooses what is
 		// worth publishing (review_commit_ensemble.go).
-		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res)
+		ranked := rcRankSupported(publicationCtx, prov, authorContext, diff, len(changed), res)
 		// Then only what is in the change and, when both sweeps read the
 		// diff, what more than one proposal raised (review_commit_publish.go).
 		rcRecordProposers(res, finders)
@@ -1608,14 +1547,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// KAI_REVIEW_ONE_CLAIM=0 keeps it beside the check's wording instead.
 		oneClaim := rcOneClaimOn()
 		if oneClaim {
-			rcHumanize(publicationCtx, prov, intent, res)
+			rcHumanize(publicationCtx, prov, authorContext, res)
 			if n, kept := rcApplyOneClaim(res, earlier); n+kept > 0 {
 				fmt.Fprintf(os.Stderr, "  one claim: rewrote %d of %d posted finding(s) (kept original: %d)\n", n, n+kept, kept)
 			}
 		}
 		raw = res.Review
 		if !oneClaim {
-			rcHumanize(publicationCtx, prov, intent, res)
+			rcHumanize(publicationCtx, prov, authorContext, res)
 		}
 		inc.Challenge = res
 		// One root cause, one finding: a short call groups the confirmed

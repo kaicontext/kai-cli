@@ -303,7 +303,7 @@ func (s rcTestSet) allowed() map[string]bool {
 
 func rcSetStages(m string, over map[string]string) map[string]string {
 	out := map[string]string{}
-	for _, st := range []string{rcStageIntent, rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion,
+	for _, st := range []string{rcStageMain, rcStageSweep, rcStageFactcheck, rcStageConclusion,
 		rcStageFinder2, rcStageSweep2, rcStageRank, rcStageHumanize} {
 		out[st] = m
 	}
@@ -503,7 +503,7 @@ func rcFindingLocations(b rcFakeBundle) string {
 // raised (review_commit_publish.go), and the fake's finders word every
 // proposal identically, so that set publishes one of the two.
 func TestFaultInjectionEveryBundleIsCompleteOrMarked(t *testing.T) {
-	steps := []string{rcFakeIntent, rcFakeAgent, rcFakeConclusion, rcFakeSweep, rcFakeFactcheck,
+	steps := []string{rcFakeAgent, rcFakeConclusion, rcFakeSweep, rcFakeFactcheck,
 		rcFakeRank, rcFakeHumanize, rcFakeGroup, rcFakeDescription}
 	type fault struct {
 		kind string

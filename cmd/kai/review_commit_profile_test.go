@@ -46,8 +46,26 @@ func TestParseProfileReadsEveryStage(t *testing.T) {
 	if got := p.Stages[rcStageSweep]; got.Model != "" || got.Effort != rcEffortOff {
 		t.Errorf("sweep = %+v", got)
 	}
-	if _, ok := p.Stages[rcStageIntent]; ok {
-		t.Error("intent was not in the file but is in the profile")
+	if _, ok := p.Stages[rcStageConclusion]; ok {
+		t.Error("conclusion was not in the file but is in the profile")
+	}
+}
+
+// A profile written while the intent stage existed still loads: the stage no
+// longer runs, so its entry is dropped rather than failing the review.
+func TestParseProfileIgnoresTheRetiredIntentStage(t *testing.T) {
+	p, err := rcParseProfile([]byte(`{"stages": {
+		"intent": {"model": "z-ai/glm-5.2", "effort": "low"},
+		"main": {"model": "z-ai/glm-5.3"}
+	}}`), "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.Stages["intent"]; ok {
+		t.Error("the retired intent stage is in the profile")
+	}
+	if got := p.Stages[rcStageMain]; got.Model != "z-ai/glm-5.3" {
+		t.Errorf("main = %+v", got)
 	}
 }
 
@@ -83,7 +101,7 @@ func TestProfileEffortOnABareClaudeModelIsRefused(t *testing.T) {
 		},
 		"inherited from main": {
 			stages: map[string]rcStageSetting{rcStageMain: {Model: "claude-sonnet-4-6", Effort: "low"}},
-			models: map[string]string{rcStageMain: "claude-sonnet-4-6", rcStageIntent: "claude-sonnet-4-6"},
+			models: map[string]string{rcStageMain: "claude-sonnet-4-6", rcStageConclusion: "claude-sonnet-4-6"},
 		},
 		"the job's fallback model": {
 			stages: map[string]rcStageSetting{rcStageSweep: {Effort: "high"}},
@@ -124,7 +142,7 @@ func TestNoProfileChangesNothing(t *testing.T) {
 	t.Setenv("KAI_CHALLENGE_MODEL", "check/model")
 	for stage, want := range map[string]string{
 		rcStageQuickDraft: "", rcStageQuickFactcheck: "",
-		rcStageIntent: "low", rcStageMain: "low", rcStageSweep: "low", rcStageFactcheck: "low", rcStageConclusion: "low",
+		rcStageMain: "low", rcStageSweep: "low", rcStageFactcheck: "low", rcStageConclusion: "low",
 	} {
 		if got := rcStageEffort(stage); got != want {
 			t.Errorf("effort(%s) = %q, want %q", stage, got, want)
@@ -139,8 +157,8 @@ func TestNoProfileChangesNothing(t *testing.T) {
 	if got := rcFastChallengeModel("z-ai/glm-5.2"); got != "check/model" {
 		t.Errorf("fast challenge model = %q, want the fact-check model it has always shared", got)
 	}
-	if got := rcStageModel(rcStageIntent, "z-ai/glm-5.2"); got != "z-ai/glm-5.2" {
-		t.Errorf("intent model = %q", got)
+	if got := rcStageModel(rcStageConclusion, "z-ai/glm-5.2"); got != "z-ai/glm-5.2" {
+		t.Errorf("conclusion model = %q", got)
 	}
 	if rcDescribeProfile(nil) != "" {
 		t.Error("a log line without a profile")
@@ -177,13 +195,13 @@ func TestProfileOverridesTheJobEnvironment(t *testing.T) {
 	if got := rcFastChallengeModel("z-ai/glm-5.3"); got != "z-ai/glm-5.2" {
 		t.Errorf("quick fact-check model = %q", got)
 	}
-	// Intent and conclusion set nothing, so they follow main.
+	// Conclusion sets nothing, so it follows main.
 	if got := rcStageModel(rcStageConclusion, "z-ai/glm-5.2"); got != "z-ai/glm-5.3" {
 		t.Errorf("conclusion model = %q", got)
 	}
 	for stage, want := range map[string]string{
 		rcStageQuickDraft: "low", rcStageQuickFactcheck: "low",
-		rcStageIntent: "low", rcStageMain: "low", rcStageConclusion: "low",
+		rcStageMain: "low", rcStageConclusion: "low",
 		rcStageSweep:     "",     // explicit off beats the job's "high"
 		rcStageFactcheck: "high", // no effort in the profile: the job's stays
 	} {
