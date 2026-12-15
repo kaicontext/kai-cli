@@ -14,7 +14,8 @@ package main
 // The command runs the same loop over the same commit with the same two
 // read-only tools, and returns the model's answer as it was written: the
 // control plane parses it, checks it, and decides what is posted. Nothing
-// here knows what a summary or a miss is.
+// here knows what a miss is. The one task this command does more for is the
+// summary, whose code samples can only be cut here (review_answer_summary.go).
 //
 // The stance of a task's answer is "task:" and the task's name. The reply
 // workflow forwards the stance, so the control plane can tell an answer
@@ -72,8 +73,16 @@ func rcValidateAnswerTask(input rcAnswerInput) error {
 	if !rcAnswerTaskNameRe.MatchString(strings.TrimSpace(input.Task)) {
 		return fmt.Errorf("task %q is not a task name", input.Task)
 	}
-	if strings.TrimSpace(input.System) == "" || strings.TrimSpace(input.Question) == "" {
-		return errors.New("a task needs a system prompt and a question")
+	if strings.TrimSpace(input.System) == "" {
+		return errors.New("a task needs a system prompt")
+	}
+	// A summary task's user turn is built here, from the summary and the
+	// code; any other task brings its own.
+	if input.Summary == nil && strings.TrimSpace(input.Question) == "" {
+		return errors.New("a task needs a question")
+	}
+	if input.Summary != nil && len(input.Summary.Points)+len(input.Summary.Nits) == 0 {
+		return errors.New("a summary task needs a point or a nit")
 	}
 	return nil
 }
