@@ -55,6 +55,18 @@ func rcAnswerTaskStance(task string) string {
 	return rcAnswerTaskStancePrefix + strings.TrimSpace(task)
 }
 
+// rcValidateAnswerInput checks an input has what its kind needs: a task its
+// name, system prompt and question; a reply its question and finding.
+func rcValidateAnswerInput(input rcAnswerInput) error {
+	if input.isTask() {
+		return rcValidateAnswerTask(input)
+	}
+	if strings.TrimSpace(input.Question) == "" || strings.TrimSpace(input.Finding) == "" {
+		return errors.New("needs a question and a finding")
+	}
+	return nil
+}
+
 // rcValidateAnswerTask checks a task has what it needs to run.
 func rcValidateAnswerTask(input rcAnswerInput) error {
 	if !rcAnswerTaskNameRe.MatchString(strings.TrimSpace(input.Task)) {

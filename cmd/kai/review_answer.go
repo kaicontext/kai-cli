@@ -19,6 +19,10 @@ package main
 // The answer ends with what the model now thinks of the finding: it stands,
 // it is withdrawn, or the question does not settle it. A person who shows the
 // finding is wrong gets told so in words, and the job gets a field to act on.
+//
+// The same job also runs a task the control plane names instead of a reply:
+// an input with its own system prompt and user turn, answered as written
+// (review_answer_task.go).
 
 import (
 	"context"
@@ -289,7 +293,7 @@ var reviewAnswerCmd = &cobra.Command{
 }
 
 func init() {
-	reviewAnswerCmd.Flags().StringVar(&answerInputPath, "input", "", "JSON file with the question, the finding and the reviewed commit")
+	reviewAnswerCmd.Flags().StringVar(&answerInputPath, "input", "", "JSON file with the reviewed commit and either a question about a finding or a task")
 	reviewAnswerCmd.Flags().StringVar(&answerOutputPath, "out", "", "write the answer JSON here instead of standard output")
 	reviewAnswerCmd.Flags().StringVar(&answerModel, "model", "", "answer with this model instead of the profile's fact-check model")
 	rootCmd.AddCommand(reviewAnswerCmd)
@@ -307,12 +311,8 @@ func runReviewAnswer(cmd *cobra.Command, _ []string) error {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return fmt.Errorf("reading %s: %w", answerInputPath, err)
 	}
-	if input.isTask() {
-		if err := rcValidateAnswerTask(input); err != nil {
-			return fmt.Errorf("%s: %w", answerInputPath, err)
-		}
-	} else if strings.TrimSpace(input.Question) == "" || strings.TrimSpace(input.Finding) == "" {
-		return fmt.Errorf("%s needs a question and a finding", answerInputPath)
+	if err := rcValidateAnswerInput(input); err != nil {
+		return fmt.Errorf("%s: %w", answerInputPath, err)
 	}
 	var headOut []byte
 	if strings.HasPrefix(strings.TrimSpace(input.Head), "-") {

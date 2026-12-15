@@ -96,4 +96,23 @@ func TestAnswerTaskSettingsAndValidation(t *testing.T) {
 	if _, err := rcAnswerTaskPrompt(rcAnswerInput{Task: "miss", Question: strings.Repeat("x", rcAnswerTaskInputLimit+1)}); err == nil {
 		t.Error("an input over the limit was accepted")
 	}
+	if _, err := rcAnswerTaskPrompt(rcAnswerInput{Task: "miss", Question: strings.Repeat("x", rcAnswerTaskInputLimit)}); err != nil {
+		t.Errorf("an input exactly at the limit was refused: %v", err)
+	}
+	// A task has its own, longer time limit, and its lookups can be off.
+	task := rcAnswerSettingsFor(rcAnswerInput{Task: "summary", System: "s", NoLookups: true})
+	if task.timeout != rcAnswerTaskTimeout || task.timeout <= rcAnswerTimeout || task.lookups || task.system != "s" {
+		t.Errorf("a task's settings: %+v", task)
+	}
+	// The command accepts a task with no finding, and still refuses a reply
+	// without one.
+	if err := rcValidateAnswerInput(rcAnswerInput{Task: "miss", System: "s", Question: "q"}); err != nil {
+		t.Errorf("a task with no finding was refused: %v", err)
+	}
+	if rcValidateAnswerInput(rcAnswerInput{Question: "q"}) == nil {
+		t.Error("a reply with no finding was accepted")
+	}
+	if err := rcValidateAnswerInput(rcAnswerInput{Question: "q", Finding: "f"}); err != nil {
+		t.Errorf("a reply was refused: %v", err)
+	}
 }
