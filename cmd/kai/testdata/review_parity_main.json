@@ -303,6 +303,10 @@
           },
           "factcheck": {
             "calls": 1,
+            "counts": {
+              "allegations": 2,
+              "batches": 1
+            },
             "effort": "off",
             "failovers": 0,
             "model": "z-ai/glm-5.2",
@@ -715,6 +719,10 @@
           },
           "factcheck": {
             "calls": 1,
+            "counts": {
+              "allegations": 2,
+              "batches": 1
+            },
             "effort": "off",
             "failovers": 0,
             "model": "z-ai/glm-5.2",
