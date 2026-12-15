@@ -273,6 +273,13 @@ type rcAllegationResult struct {
 	// statement is the humanize pass's one-defect sentence for this finding,
 	// before rcApplyOneClaim decides whether to post it.
 	statement string
+	// The stage record (review_commit_trace.go): what the check, its score,
+	// the selection, the gate and the grouping decided about this
+	// allegation. The stages fill record on every review; the embedded copy
+	// is what the bundle carries, every field omitted while empty, and only
+	// rcTrace.annotate sets it, with KAI_REVIEW_TRACE=1.
+	rcStageRecord
+	record rcStageRecord
 }
 
 // rcDecisionResult is the final result for one of the draft's decisions.
@@ -298,6 +305,9 @@ type rcChallengeResult struct {
 	// CheckInput is what the check was given, saved only with
 	// KAI_REVIEW_SAVE_CHECK_INPUT on (review_commit_checkinput.go).
 	CheckInput *rcCheckInput `json:"checkInput,omitempty"`
+	// Merges is what the merges before the check dropped, recorded only with
+	// KAI_REVIEW_TRACE=1 (review_commit_trace.go).
+	Merges *rcMergeSummary `json:"merges,omitempty"`
 
 	// What the answer said about coverage and the verdict, kept so batches of
 	// one draft (rcChallengeBatches) can be reassembled into one review.
@@ -630,13 +640,14 @@ func rcResponseText(resp provider.Response) string {
 // does not exist gets ONE correction round; whatever is still unresolvable
 // afterwards makes its allegation unresolved — it never withholds the review.
 func rcChallengeReview(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
-	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox)
+	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox, nil)
 }
 
 // rcChallengeReviewWith is rcChallengeReview with extra, per-file sources —
 // the diff sweep's chunks — that each batch receives only when its
-// allegations name a file the source covers.
-func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
+// allegations name a file the source covers. trace records the repeats
+// folded before the check (nil records nothing).
+func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, trace *rcTrace) (*rcChallengeResult, error) {
 	// A decision that names no stake never reaches the check or the score
 	// (review_commit_stakes.go).
 	if d, n := rcDropStakelessDecisions(draft); n > 0 {
@@ -659,7 +670,8 @@ func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, d
 	}
 	// One root cause is one allegation: repeats fold into the bullet they
 	// repeat, as "(also: …)" locations, before anything is checked.
-	draft, _ = rcMergeDuplicateIssues(draft)
+	draft, folds := rcFoldRepeatedIssues(draft)
+	trace.repeatFolds(folds)
 	res, err := rcChallengeBatches(ctx, prov, model, draft, sources, extra, sandbox)
 	if err != nil || len(speculative) == 0 {
 		return res, err
@@ -1199,6 +1211,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 		refs, bad := rcResolveEvidence(checkIndex+1, check.Evidence, sources)
 		problems = append(problems, bad...)
 		r := rcAllegationResult{ID: id + 1, Issue: check.Issue, Status: status, Reason: reason, Evidence: refs}
+		r.record = rcCheckRecord(status, reason, check)
 		findingText, remedy := strings.TrimSpace(check.Finding), strings.TrimSpace(check.Remedy)
 		if len(bad) > 0 && status == rcStatusSupported {
 			// A verdict cannot rest on evidence that points nowhere. The item
@@ -1216,6 +1229,8 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 			hasEvidence := len(check.Evidence) > 0 && len(bad) == 0
 			if st, why := rcScoredStatus(r.Status, r.Reason, *check.Confidence, check.Impact, hasEvidence); st != r.Status {
 				fmt.Fprintf(os.Stderr, "  challenge score: %s → %s at confidence %d/10, impact %s — %s\n", r.Status, st, *check.Confidence, rcImpactOr(check.Impact), rcOneLine(check.Issue, 90))
+				impact, bar := rcScoreBar(check.Impact)
+				r.record.Scored = &rcScoreChange{From: r.Status, To: st, Bar: bar, Impact: impact}
 				r.Reason = why + " " + r.Reason
 				r.Status = st
 			}
@@ -1525,6 +1540,13 @@ func rcImpactOr(impact string) string {
 	return "medium"
 }
 
+// rcScoreBar is the impact a score is read for (rcImpactOr) and the
+// confidence that impact needs to be published.
+func rcScoreBar(impact string) (string, int) {
+	impact = rcImpactOr(impact)
+	return impact, rcPublishBar[impact]
+}
+
 // rcScoredStatus decides publication from the check's confidence and impact.
 // A refuted or unverified defect that clears its impact's bar is published.
 // A defect with no resolvable evidence
@@ -1535,8 +1557,7 @@ func rcScoredStatus(status, reason string, confidence int, impact string, hasEvi
 	if strings.HasPrefix(reason, "Duplicate of issue") {
 		return status, ""
 	}
-	impact = rcImpactOr(impact)
-	bar := rcPublishBar[impact]
+	impact, bar := rcScoreBar(impact)
 	if confidence >= bar {
 		if status != rcStatusSupported && (hasEvidence || impact == "critical" || impact == "high") {
 			return rcStatusSupported, fmt.Sprintf("[published at confidence %d/10, %s impact; the check's verdict was %s]", confidence, impact, status)

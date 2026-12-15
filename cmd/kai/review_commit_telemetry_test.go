@@ -44,7 +44,7 @@ func TestOriginStage_SpecialistsAreOriginsNotProposers(t *testing.T) {
 
 	l := newRcFinderLedger()
 	l.addAll(rcIssuesOf(findersDraft), rcFinderMain)
-	merged := rcWithSpecialists(findersDraft, issues, by, l)
+	merged := rcWithSpecialists(findersDraft, issues, by, l, nil)
 	bullets := rcIssuesOf(merged)
 	if len(bullets) != 2 {
 		t.Fatalf("draft issues = %q, want the main bullet and the specialists' new one", bullets)

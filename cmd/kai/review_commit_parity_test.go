@@ -47,8 +47,24 @@ func rcParityRun(t *testing.T, sc rcFakeScenario) rcParityRecord {
 	f.root = rcFakeRepo(t)
 	rcFakeReviewEnv(t, f, "z-ai/glm-5.2", nil)
 	out, err := rcFakeRunReview(t)
-	calls := f.Calls()
-	// Stages run side by side, so arrival order is not stable.
+	calls := rcSortedCalls(f.Calls())
+	rec := rcParityRecord{Calls: calls}
+	if err != nil {
+		rec.Err = err.Error()
+	}
+	var bundle any
+	if strings.TrimSpace(out) != "" {
+		if jerr := json.Unmarshal([]byte(out), &bundle); jerr != nil {
+			t.Fatalf("bundle: %v\n%s", jerr, out)
+		}
+	}
+	rec.Bundle, _ = json.Marshal(bundle)
+	return rec
+}
+
+// rcSortedCalls puts calls in a stable order: stages run side by side, so
+// arrival order is not stable.
+func rcSortedCalls(calls []rcFakeCall) []rcFakeCall {
 	sort.SliceStable(calls, func(i, j int) bool {
 		a, b := calls[i], calls[j]
 		if a.Step != b.Step {
@@ -62,18 +78,7 @@ func rcParityRun(t *testing.T, sc rcFakeScenario) rcParityRecord {
 		}
 		return a.Prompt < b.Prompt
 	})
-	rec := rcParityRecord{Calls: calls}
-	if err != nil {
-		rec.Err = err.Error()
-	}
-	var bundle any
-	if strings.TrimSpace(out) != "" {
-		if jerr := json.Unmarshal([]byte(out), &bundle); jerr != nil {
-			t.Fatalf("bundle: %v\n%s", jerr, out)
-		}
-	}
-	rec.Bundle, _ = json.Marshal(bundle)
-	return rec
+	return calls
 }
 
 func TestReviewWithNoNewSettingsMatchesMain(t *testing.T) {

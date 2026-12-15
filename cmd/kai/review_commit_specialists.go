@@ -204,7 +204,7 @@ func rcSpecialistContractFilter(issues []string) (kept []string, dropped int) {
 
 // rcWithSpecialists merges the specialists' bullets into the draft the way the
 // second finder's are merged.
-func rcWithSpecialists(raw string, issues []string, by map[string][]string, finders *rcFinderLedger) string {
+func rcWithSpecialists(raw string, issues []string, by map[string][]string, finders *rcFinderLedger, trace *rcTrace) string {
 	if len(issues) == 0 || !rcUsableCoda(raw) {
 		return raw
 	}
@@ -213,6 +213,7 @@ func rcWithSpecialists(raw string, issues []string, by map[string][]string, find
 	// Specialists are origins, not proposers: their own ledger, so
 	// Proposers stays the four finders (review_commit_finders.go).
 	finders.specialists().merged(issues, matched, by, rcFinderUnknown)
+	trace.draftMerge(rcMergeStepSpecialists, raw, issues, nil, matched, by, rcFinderUnknown)
 	fmt.Fprintf(os.Stderr, "  specialists: %d added to the draft's %d\n", len(rcIssuesOf(merged))-before, before)
 	return merged
 }
