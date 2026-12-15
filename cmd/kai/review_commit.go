@@ -447,7 +447,14 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// the review when the job names one (review_commit_risk.go), else the
 	// job's or the benchmark's (review_commit_profile.go). Loaded before any
 	// model is resolved, so every stage below sees it.
-	risk := rcPreReviewRisk(files, blast)
+	//
+	// The repository's own review rules load first, from the same base branch
+	// (review_commit_reporules.go): the rating reads their sensitive_paths. A
+	// broken file is reported, never fatal.
+	if warn := rcLoadRulesFor(reviewCommitBase); warn != "" {
+		fmt.Fprintf(os.Stderr, "  warning: %s\n", warn)
+	}
+	risk := rcPreReviewRisk(files, blast, rcSensitiveOf(changedPaths))
 	if (os.Getenv("KAI_REVIEW_PROFILE_LOW_RISK") != "" || os.Getenv("KAI_REVIEW_PROFILE_SMALL") != "") && risk.Level != "" {
 		profile := "standard profile"
 		switch {
@@ -464,11 +471,6 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		rcActiveProfile = rcLocalProfile()
 	} else if err := rcLoadProfileForRisk(reviewCommitBase, risk); err != nil {
 		return err
-	}
-	// The repository's own review rules, from the same base branch
-	// (review_commit_reporules.go). A broken file is reported, never fatal.
-	if warn := rcLoadRulesFor(reviewCommitBase); warn != "" {
-		fmt.Fprintf(os.Stderr, "  warning: %s\n", warn)
 	}
 	if line := rcDescribeRules(); line != "" {
 		fmt.Fprintln(os.Stderr, line)

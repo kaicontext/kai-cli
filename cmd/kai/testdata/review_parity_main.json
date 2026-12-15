@@ -277,7 +277,10 @@
         "profile": "none",
         "profile_hash": "",
         "risk": "S",
-        "risk_reasons": [],
+        "risk_reasons": [
+          "small change: 4 lines of shipped code and config in 2 files",
+          "no file depends on it directly"
+        ],
         "set_version": 0,
         "source": "local",
         "stages": {
@@ -689,7 +692,10 @@
         "profile": "none",
         "profile_hash": "",
         "risk": "S",
-        "risk_reasons": [],
+        "risk_reasons": [
+          "small change: 4 lines of shipped code and config in 2 files",
+          "no file depends on it directly"
+        ],
         "set_version": 0,
         "source": "local",
         "stages": {
@@ -991,7 +997,10 @@
         "profile": "none",
         "profile_hash": "",
         "risk": "S",
-        "risk_reasons": [],
+        "risk_reasons": [
+          "small change: 4 lines of shipped code and config in 2 files",
+          "no file depends on it directly"
+        ],
         "set_version": 0,
         "source": "local",
         "stages": {
