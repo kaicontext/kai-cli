@@ -1280,6 +1280,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// for ReadOnly) and slow harness turns stack up to the CI step timeout.
 		SoftTimeBudget:          rcReviewSoftBudget,
 		SoftTimeBudgetExtension: rcReviewSoftExtension,
+		MaxPromptTokens:         rcMaxPromptTokens(),
 		// Thinking, when the job asks for it (KAI_REVIEW_REASONING_EFFORT, or
 		// the review profile's main stage). Unset, the provider keeps GLM's
 		// reasoning off, as before.
