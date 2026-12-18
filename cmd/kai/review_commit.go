@@ -1273,7 +1273,8 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		KaiBinary:       kaiBin,
 		// Keep tool results verbatim so prompt caching works across turns —
 		// the same lesson every other harness path already carries.
-		KeepToolResults: true,
+		KeepToolResults:            true,
+		TrimToolResultsAboveTokens: rcTrimAboveTokens(),
 
 		// The review's time contract: without this a ReadOnly run has no
 		// wall-clock bound at all (the runner's coding-run guards are skipped
