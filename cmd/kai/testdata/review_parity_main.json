@@ -256,6 +256,12 @@
       "removed": 2,
       "review": "## Scope\n- the supplied sources\n\n## Findings\n\n### calc/calc.go:5 — The changed line breaks the arithmetic.\nThe result is wrong.\n\n**Remedy:** Restore the original line.\n\n### calc/total.go:6 — The changed line breaks the arithmetic.\nThe result is wrong.\n\n**Remedy:** Restore the original line.\n",
       "run": {
+        "diff": {
+          "bytes": 522,
+          "finders_bytes": 522,
+          "rank_bytes": 522,
+          "raw_bytes": 522
+        },
         "failovers": [
           {
             "count": 1,
@@ -687,6 +693,12 @@
       "removed": 2,
       "review": "## Scope\n- the supplied sources\n\n## Findings\n\n### calc/calc.go:5 — The changed line breaks the arithmetic.\nThe result is wrong.\n\n**Remedy:** Restore the original line.\n\n### calc/total.go:6 — The changed line breaks the arithmetic.\nThe result is wrong.\n\n**Remedy:** Restore the original line.\n",
       "run": {
+        "diff": {
+          "bytes": 522,
+          "finders_bytes": 522,
+          "rank_bytes": 522,
+          "raw_bytes": 522
+        },
         "failovers": [],
         "incomplete_stage": "",
         "kai_version": "0.34.5",
@@ -993,6 +1005,11 @@
       "removed": 2,
       "review": "\u003ctool_call\u003ekai_view calc/calc.go\u003c/arg_value\u003e\u003c/tool_call\u003e\n",
       "run": {
+        "diff": {
+          "bytes": 522,
+          "finders_bytes": 522,
+          "raw_bytes": 522
+        },
         "failovers": [],
         "incomplete_stage": "",
         "kai_version": "0.34.5",
