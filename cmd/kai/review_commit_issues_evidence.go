@@ -9,8 +9,10 @@ package main
 // is verified or waived. It sits behind the same secret as the findings
 // ingest, and this sends it the way the review workflow sends a finding
 // (kai-server reviewwf): to KAILAB_URL, else GITHUB_SERVER_URL, with
-// KAILAB_INGEST_SECRET in X-Kailab-Ingest-Secret, naming the repository and
-// pull request from GITHUB_REPOSITORY and GITHUB_PR_NUMBER.
+// the job's own ingest token (the file the runner writes, kai-server
+// runner/ingest_secret.go) in X-Kailab-Ingest-Token and KAILAB_INGEST_SECRET in
+// X-Kailab-Ingest-Secret, naming the repository and pull request from
+// GITHUB_REPOSITORY and GITHUB_PR_NUMBER.
 //
 // A failed post never fails the review: the review is the product, and the
 // criteria stay unchecked on the issue, which is what they were.
@@ -39,6 +41,8 @@ const (
 	// rcIssueEvidenceAttempts is how many times the post is tried; the
 	// control plane restarting is back within seconds.
 	rcIssueEvidenceAttempts = 3
+	// rcIngestTokenPath is where the runner writes a built-in job's ingest token.
+	rcIngestTokenPath = "/tmp/.kai-ingest-token"
 )
 
 // rcIssueEvidenceTimeout bounds one attempt, and rcIssueEvidenceRetryWait is
@@ -52,6 +56,7 @@ var (
 type rcIssueEvidenceTarget struct {
 	ServerURL string
 	Secret    string
+	TokenFile string // read on each attempt: a pod taken over gets a new token
 	Repo      string
 	PRNumber  int
 	HeadSHA   string
@@ -76,6 +81,7 @@ func rcIssueEvidenceTargetFromEnv(headSHA, baseSHA string) rcIssueEvidenceTarget
 	return rcIssueEvidenceTarget{
 		ServerURL: strings.TrimRight(serverURL, "/"),
 		Secret:    os.Getenv("KAILAB_INGEST_SECRET"),
+		TokenFile: rcIngestTokenPath,
 		Repo:      strings.TrimSpace(os.Getenv("GITHUB_REPOSITORY")),
 		PRNumber:  prNumber,
 		HeadSHA:   headSHA,
@@ -258,6 +264,9 @@ func rcSendIssueEvidence(ctx context.Context, client *http.Client, target rcIssu
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Kailab-Ingest-Secret", target.Secret)
+	if token, err := os.ReadFile(target.TokenFile); err == nil {
+		request.Header.Set("X-Kailab-Ingest-Token", strings.TrimSpace(string(token)))
+	}
 	reply, err := client.Do(request)
 	if err != nil {
 		// The URL in the error is the control plane's address, never the secret.
