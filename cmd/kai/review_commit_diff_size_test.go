@@ -76,7 +76,7 @@ func TestDiffSizeCountsWhatUnreviewableFilesTook(t *testing.T) {
 	}
 }
 
-// keycloak/keycloak#37429's case: the finders get the whole diff, the
+// A diff between the two cuts: the finders get the whole diff, the
 // selection only its first 60 KiB.
 func TestDiffSizeBetweenTheTwoCuts(t *testing.T) {
 	diff, _, size := rcSplitCommitDiff(rcTestCodeDiff(86_000), maxReviewCommitDiffBytes)
