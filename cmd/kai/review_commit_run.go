@@ -148,6 +148,28 @@ type rcRunReport struct {
 	// names Stages uses (rcRunIncompleteStage), "" for a review that
 	// finished.
 	IncompleteStage string `json:"incomplete_stage"`
+	// Diff is the diff's size at each stage that reads it, nil until the
+	// review records it.
+	Diff *rcRunDiff `json:"diff,omitempty"`
+}
+
+// rcRunDiff is the review's diff size in bytes at each stage, so the server
+// can tell whether a stage's diff was cut: the finders' when FindersBytes <
+// Bytes, the selection's further when RankBytes < FindersBytes. No size
+// counts the "... (diff truncated)" note a cut adds.
+type rcRunDiff struct {
+	// RawBytes is git's diff.
+	RawBytes int `json:"raw_bytes"`
+	// Bytes is the diff once rcDropUnreviewable has summarised its
+	// lockfiles and reduced its generated, minified, binary and re-vendored
+	// files to a note. Both cuts are made from it.
+	Bytes int `json:"bytes"`
+	// FindersBytes is what the main finder, the second finder and the
+	// intent got, at most maxReviewCommitDiffBytes.
+	FindersBytes int `json:"finders_bytes"`
+	// RankBytes is what the selection got, at most rcRankMaxDiffBytes; 0,
+	// and left out, when the selection sent nothing.
+	RankBytes int `json:"rank_bytes,omitempty"`
 }
 
 // rcRunNow is the recorder's clock; tests replace it.
@@ -395,6 +417,27 @@ func (r *rcRunRecorder) swapped(stage, from, to, reason string) {
 	r.report.Failovers = append(r.report.Failovers, rcRunFailover{Stage: stage, From: from, To: to, Reason: reason, Count: 1})
 }
 
+// reviewDiff records the review's diff sizes, before any stage reads it.
+func (r *rcRunRecorder) reviewDiff(size rcRunDiff) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.report.Diff = &size
+}
+
+// rankDiff records the size of the diff the selection was sent. It belongs
+// with the review's sizes, so with none recorded it records nothing. A nil
+// recorder records nothing.
+func (r *rcRunRecorder) rankDiff(bytes int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.report.Diff != nil {
+		r.report.Diff.RankBytes = bytes
+	}
+}
+
 // summarized records one summarizer call: the model that summarised when
 // it answered, a failure when it did not.
 func (r *rcRunRecorder) summarized(model string, err error) {
@@ -446,6 +489,10 @@ func rcRunSnapshot() *rcRunReport {
 	out.Failovers = append([]rcRunFailover{}, src.Failovers...)
 	out.SummaryFailures = append([]string(nil), src.SummaryFailures...)
 	out.RiskReasons = append([]string{}, src.RiskReasons...)
+	if src.Diff != nil {
+		diff := *src.Diff
+		out.Diff = &diff
+	}
 	sort.SliceStable(out.Failovers, func(i, j int) bool { return out.Failovers[i].Stage < out.Failovers[j].Stage })
 	return &out
 }

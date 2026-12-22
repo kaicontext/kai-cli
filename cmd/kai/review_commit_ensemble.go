@@ -288,7 +288,8 @@ var rcRankJSON = regexp.MustCompile(`(?s)\{.*\}`)
 // in the record but not published. A review with a confirmed defect always
 // publishes at least one. Any failure keeps everything the fact-check
 // supported, as before this step existed. Reports whether the selection ran.
-func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff string, changedFiles int, res *rcChallengeResult) bool {
+// run gets the size of the diff the selection is sent (nil records nothing).
+func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff string, changedFiles int, res *rcChallengeResult, run *rcRunRecorder) bool {
 	model := rcEnsembleModel(rcStageRank)
 	if model == "" || res == nil {
 		return false
@@ -318,14 +319,16 @@ func rcRankSupported(ctx context.Context, prov provider.Provider, intent, diff s
 			fmt.Fprintf(&b, "    why it is confirmed: %s\n", rcOneLine(a.Reason, 500))
 		}
 	}
-	d := diff
+	d, rankBytes := diff, len(diff)
 	if len(d) > rcRankMaxDiffBytes {
 		cut := rcRankMaxDiffBytes
 		for cut > 0 && !utf8.RuneStart(d[cut]) {
 			cut--
 		}
-		d = d[:cut] + "\n... (diff truncated)"
+		d, rankBytes = d[:cut]+"\n... (diff truncated)", cut
 	}
+	// Nothing below returns before the call, so this is what it is sent.
+	run.rankDiff(rankBytes)
 	b.WriteString("\nDIFF:\n")
 	b.WriteString(d)
 

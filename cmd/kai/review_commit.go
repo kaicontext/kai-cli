@@ -402,7 +402,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "  merge commit: intent taken from %d commit(s) in %s..%s\n",
 			len(rangeSubjects), reviewCommitBase, rcShort(hash))
 	}
-	diff, rawDiff := rcCommitDiff(reviewCommitBase, ref, maxReviewCommitDiffBytes)
+	diff, rawDiff, diffSize := rcCommitDiff(reviewCommitBase, ref, maxReviewCommitDiffBytes)
 	if strings.TrimSpace(diff) == "" && reviewCommitLocal && len(args) == 0 {
 		return fmt.Errorf("nothing to review: no unpushed or uncommitted changes against %s", reviewCommitBase)
 	}
@@ -567,6 +567,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		runProfile = rcProfileSmall
 	}
 	rcRunStart(risk, runProfile, rcRunStageModels(stageModels, reviewCommitFormat == "json"))
+	rcRun.reviewDiff(diffSize)
 
 	// The pull request description a person would write, asked for beside the
 	// review (review_commit_description.go); only a bundle carries it, and
@@ -909,8 +910,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// run source, the depth and model set the server chose, the risk
 			// level and its reasons, the profile's hash, each stage's
 			// configured and answering model, effort, time, retries and
-			// truncations, every failover, the summarising model, and the
-			// stage an unfinished review stopped in (review_commit_run.go).
+			// truncations, every failover, the summarising model, the
+			// stage an unfinished review stopped in, and the diff's size at
+			// each stage that reads it (review_commit_run.go).
 			// Taken after the description, the last model call.
 			Run *rcRunReport `json:"run,omitempty"`
 			// Partial says part of the review failed (review_commit_partial.go),
@@ -1597,7 +1599,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		// The check settled what is true; the selection step chooses what is
 		// worth publishing (review_commit_ensemble.go).
-		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res)
+		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res, rcRun)
 		// Then only what is in the change and, when both sweeps read the
 		// diff, what more than one proposal raised (review_commit_publish.go).
 		rcRecordProposers(res, finders)
@@ -2685,7 +2687,8 @@ func rcCommitMeta(ref string) (hash, subject, body string, err error) {
 }
 
 // raw is git's whole diff, so the new-host check still sees omitted and cut-off files.
-func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string) {
+// size is both diffs' sizes for the run report; its RankBytes is left 0.
+func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	var out []byte
 	var err error
 	if strings.TrimSpace(base) != "" {
@@ -2694,18 +2697,20 @@ func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string) {
 		out, err = exec.Command("git", "--no-pager", "show", "--no-color", "--format=", ref).Output()
 	}
 	if err != nil || len(out) == 0 {
-		return "", ""
+		return "", "", rcRunDiff{}
 	}
 	return rcSplitCommitDiff(string(out), maxBytes)
 }
 
-func rcSplitCommitDiff(out string, maxBytes int) (diff, raw string) {
+func rcSplitCommitDiff(out string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	// Before the cut, so a lockfile cannot push code past maxBytes.
 	d := rcDropUnreviewable(out)
+	size = rcRunDiff{RawBytes: len(out), Bytes: len(d), FindersBytes: len(d)}
 	if len(d) > maxBytes {
-		return d[:maxBytes] + "\n... (diff truncated)\n", out
+		size.FindersBytes = maxBytes
+		return d[:maxBytes] + "\n... (diff truncated)\n", out, size
 	}
-	return d, out
+	return d, out, size
 }
 
 func rcCommitDiffStat(base, ref string) (added, removed int, files []finding.DiffFile) {
