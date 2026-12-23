@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -310,7 +312,7 @@ func TestIssueEvidenceTargetFromEnv(t *testing.T) {
 	t.Setenv("GITHUB_PR_NUMBER", "7")
 	t.Setenv("KAI_BASE_SHA", "")
 	target := rcIssueEvidenceTargetFromEnv("head", "base")
-	want := rcIssueEvidenceTarget{ServerURL: "http://kailab-control:8080", Secret: "s3cret", Repo: "kai/tally", PRNumber: 7, HeadSHA: "head", BaseSHA: "base"}
+	want := rcIssueEvidenceTarget{ServerURL: "http://kailab-control:8080", Secret: "s3cret", TokenFile: rcIngestTokenPath, Repo: "kai/tally", PRNumber: 7, HeadSHA: "head", BaseSHA: "base"}
 	if target != want {
 		t.Errorf("target = %+v, want %+v", target, want)
 	}
@@ -323,6 +325,33 @@ func TestIssueEvidenceTargetFromEnv(t *testing.T) {
 	}
 	if err := checkIssueEvidenceTarget(target); err == nil {
 		t.Error("a job with no pull request number was accepted")
+	}
+}
+
+// The job's ingest token goes beside the secret when the runner wrote one,
+// read fresh on each attempt, and is left out when there is none.
+func TestPostIssueEvidenceSendsTheIngestToken(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("kij_job.secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ file, want string }{
+		"token written": {tokenFile, "kij_job.secret"},
+		"no token":      {filepath.Join(t.TempDir(), "missing"), ""},
+	} {
+		serverURL, requests, _ := rcEvidenceServer(t, http.StatusOK, `{"results":[]}`)
+		target := rcIssueEvidenceTarget{ServerURL: serverURL, Secret: "s3cret", TokenFile: c.file, Repo: "kai/tally", PRNumber: 7, HeadSHA: "aaa"}
+		rcPostIssueEvidence(context.Background(), http.DefaultClient, target, rcTestIssueReport())
+		got := requests()
+		if len(got) != 1 {
+			t.Fatalf("%s: %d posts, want 1", name, len(got))
+		}
+		if token := got[0].Header.Get("X-Kailab-Ingest-Token"); token != c.want {
+			t.Errorf("%s: token header = %q, want %q", name, token, c.want)
+		}
+		if secret := got[0].Header.Get("X-Kailab-Ingest-Secret"); secret != "s3cret" {
+			t.Errorf("%s: secret header = %q", name, secret)
+		}
 	}
 }
 
