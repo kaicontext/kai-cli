@@ -359,7 +359,7 @@ func TestIssueShowTruncatesEventTextWithoutSplittingUnicode(t *testing.T) {
 }
 
 func TestIssueShowClosedStates(t *testing.T) {
-	for reason, want := range map[string]string{"evidence": "State: closed (criteria met)", "not_planned": "State: closed (not planned)"} {
+	for reason, want := range map[string]string{"evidence": "State: closed (criteria met)", "completed": "State: closed (completed)", "not_planned": "State: closed (not planned)"} {
 		startIssueServer(t, http.StatusOK, "application/json", `{"number": 3, "title": "T", "state": "closed", "close_reason": "`+reason+`"}`)
 		output, err := runIssue(t, "show", "3")
 		if err != nil {
@@ -436,19 +436,19 @@ func TestIssueCloseNeedsReason(t *testing.T) {
 	issueMustContain(t, output, "#12: closed as not planned", "closed (not planned)")
 }
 
-// TestIssueCloseHelpSaysNotPlanned keeps the promise in the help text: close
-// means not planned, and done work closes itself.
-func TestIssueCloseHelpSaysNotPlanned(t *testing.T) {
+// TestIssueCloseHelpSaysWhatEachOutcomeMeans keeps the help honest: done work
+// with a change here closes itself, and there is one verb for closing by hand.
+func TestIssueCloseHelpSaysWhatEachOutcomeMeans(t *testing.T) {
 	issueCmd := newIssueCmd()
 	closeCmd, _, err := issueCmd.Find([]string{"close"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	help := closeCmd.Short + "\n" + closeCmd.Long
-	issueMustContain(t, help, "not planned", "closes itself when a linked change lands")
+	issueMustContain(t, help, "not planned", "closes itself when a linked change lands", "waives nothing")
 	for _, name := range []string{"done", "resolve", "complete", "fix"} {
 		if found, _, findErr := issueCmd.Find([]string{name}); findErr == nil && found != issueCmd {
-			t.Errorf("there must be no `kai issue %s`: an issue closes as done only by evidence", name)
+			t.Errorf("there must be no `kai issue %s`: closing by hand is `kai issue close`", name)
 		}
 	}
 }
