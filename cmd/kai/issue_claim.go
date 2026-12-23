@@ -77,10 +77,10 @@ editing, linking or closing the issue.`,
 			if err := json.Unmarshal(raw, &grant); err != nil {
 				return fmt.Errorf("decoding the claim: %w", err)
 			}
-			if grant.ClaimID == "" {
+			claimID := issueLine(grant.ClaimID)
+			if claimID == "" {
 				return errors.New("the server's answer has no claim id")
 			}
-			claimID := issueLine(grant.ClaimID)
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "#%d: claimed for %s until %s\n", number, issueLine(grant.Agent), issueClock(grant.ExpiresAt))
 			fmt.Fprintf(out, "  claim id:  %s\n", claimID)

@@ -79,7 +79,8 @@ func TestIssueListAllFollowsThePages(t *testing.T) {
 			answerIssuePage(w, 50, 1, 250, "")
 		}
 	})
-	stdout, stderr, err := runIssueBoth(t, "list", "--all", "--search", "a & b", "--sort", "number", "--priority", "high,urgent", "--label", "needs, design", "--label", "bug", "--json")
+	stdout, stderr, err := runIssueBoth(t, "list", "--all", "--search", "a & b", "--sort", "number", "--priority", "high,urgent", "--label", "needs, design", "--label", "bug",
+		"--dir", "asc", "--assignee", "me", "--progress", "in_progress", "--json")
 	if err != nil || stderr != "" {
 		t.Fatal(err, stderr)
 	}
@@ -101,7 +102,8 @@ func TestIssueListAllFollowsThePages(t *testing.T) {
 	}
 	for _, query := range asked {
 		if query.Get("q") != "a & b" || query.Get("sort") != "number" || fmt.Sprint(query["priority"]) != "[high urgent]" ||
-			fmt.Sprint(query["label"]) != "[needs, design bug]" || query.Get("state") != "open" || query.Has("limit") {
+			fmt.Sprint(query["label"]) != "[needs, design bug]" || query.Get("state") != "open" || query.Has("limit") ||
+			query.Get("dir") != "asc" || query.Get("assignee") != "me" || query.Get("progress") != "in_progress" {
 			t.Fatalf("query = %v", query)
 		}
 	}
@@ -181,6 +183,45 @@ func TestIssueListRowSaysWhoAndWhy(t *testing.T) {
 	issueMustContain(t, stdout, "One  [urgent · rae · bug, ui · claimed by codex[2J (jo), 25m left]\n", "Two  [PR #31 open]\n", "Three\n")
 	if strings.Contains(stdout, "\x1b") {
 		t.Error("a terminal control character was printed")
+	}
+}
+
+// Only kai issue claim prints a claim's id. --json is the server's own answer,
+// so what it leaves out there is tested in kai-server.
+func TestIssueClaimIDIsNotShown(t *testing.T) {
+	const issue = `{"number":12,"title":"T","state":"open","priority":"none","progress":"in_progress","claim_id":"clm_secret","claim":{"claim_id":"clm_secret","agent":"codex","expires_at":4000000000}}`
+	for body, args := range map[string][]string{
+		issue: {"show", "12"},
+		`{"issues":[` + issue + `],"counts":{"open":1,"all":1},"next_cursor":""}`: {"list"},
+	} {
+		startIssueServer(t, http.StatusOK, "application/json", body)
+		stdout, stderr, err := runIssueBoth(t, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issueMustContain(t, stdout, "codex")
+		if strings.Contains(stdout+stderr, "clm_secret") {
+			t.Errorf("%v printed the claim id:\n%s%s", args, stdout, stderr)
+		}
+	}
+}
+
+// Every command shares the size check, so its error names no flag: most have
+// none that would help.
+func TestIssueOversizedResponse(t *testing.T) {
+	block := bytes.Repeat([]byte(" "), 1<<20)
+	serveIssues(t, func(w http.ResponseWriter, _ *http.Request) {
+		for sent := 0; sent <= issueMaxResponse; sent += len(block) {
+			if _, err := w.Write(block); err != nil {
+				return // the client has read all it will
+			}
+		}
+	})
+	for _, args := range [][]string{{"show", "12"}, {"brief", "12"}, {"list"}, {"list", "--all"}} {
+		stdout, _, err := runIssueBoth(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "too large to read") || strings.Contains(err.Error(), "--") || stdout != "" {
+			t.Errorf("%v: err = %v, printed %d bytes", args, err, len(stdout))
+		}
 	}
 }
 
@@ -301,13 +342,24 @@ func TestIssueClaimCommands(t *testing.T) {
 	if fmt.Sprint(requests) != fmt.Sprint(want) {
 		t.Fatalf("sent %v", requests)
 	}
-	for _, args := range [][]string{{"claim", "12"}, {"heartbeat", "12"}, {"release", "12"}, {"release", "12", "--claim", "x", "--override"}} {
+	for _, args := range [][]string{{"claim", "12"}, {"claim", "12", "--agent", " "}, {"heartbeat", "12"}, {"heartbeat", "12", "--claim", " "},
+		{"release", "12"}, {"release", "12", "--claim", " "}, {"release", "12", "--claim", "x", "--override"}} {
 		if _, err := runIssue(t, args...); err == nil {
 			t.Errorf("%v was accepted", args)
 		}
 	}
 	if len(requests) != len(want) {
 		t.Error("a refused command sent a request")
+	}
+}
+
+func TestIssueClaimWithoutAnID(t *testing.T) {
+	for _, body := range []string{`{"agent":"codex","expires_at":4000000000}`, `{"claim_id":"  ","agent":"codex","expires_at":4000000000}`} {
+		startIssueServer(t, http.StatusOK, "application/json", body)
+		stdout, err := runIssue(t, "claim", "12", "--agent", "codex")
+		if err == nil || !strings.Contains(err.Error(), "no claim id") || stdout != "" {
+			t.Errorf("%s: err = %v, printed %q", body, err, stdout)
+		}
 	}
 }
 

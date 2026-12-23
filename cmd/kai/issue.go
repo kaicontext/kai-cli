@@ -240,7 +240,7 @@ func (client *issueClient) call(method, path, accept string, payload any) ([]byt
 		return nil, fmt.Errorf("reading the server's response (HTTP %d): %w", resp.StatusCode, err)
 	}
 	if len(raw) > issueMaxResponse {
-		return nil, errors.New("the server's response is too large to read; ask for fewer issues with --limit")
+		return nil, fmt.Errorf("the server's response is over %d MB, too large to read", issueMaxResponse>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, issueServerError(resp.StatusCode, raw)
