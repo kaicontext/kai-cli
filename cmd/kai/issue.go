@@ -102,6 +102,8 @@ type issueEvent struct {
 	CriterionID string `json:"criterion_id"`
 	Body        string `json:"body"`
 	CreatedAt   int64  `json:"created_at"`
+	// Data depends on the kind of event.
+	Data json.RawMessage `json:"data"`
 }
 
 type issueDetail struct {
