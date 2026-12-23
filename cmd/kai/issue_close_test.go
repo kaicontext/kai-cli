@@ -75,13 +75,18 @@ func startIssueCloseServer(t *testing.T, read, closing issueAnswer) *issueCloseS
 		_, _ = io.WriteString(w, answer.body) // a failed write shows up as the test's own failure
 	}))
 	t.Cleanup(server.Close)
+	signInToIssueServer(t, server.URL)
+	return fake
+}
+
+func signInToIssueServer(t *testing.T, serverURL string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("KAI_SERVER", server.URL)
-	credentials := &remote.Credentials{AccessToken: "tok", ServerURL: server.URL, ExpiresAt: time.Now().Add(time.Hour).Unix()}
+	t.Setenv("KAI_SERVER", serverURL)
+	credentials := &remote.Credentials{AccessToken: "tok", ServerURL: serverURL, ExpiresAt: time.Now().Add(time.Hour).Unix()}
 	if err := remote.SaveCredentials(credentials); err != nil {
 		t.Fatal(err)
 	}
-	return fake
 }
 
 func TestIssueCloseCompletedSendsTheExactRequest(t *testing.T) {
@@ -209,6 +214,7 @@ func TestIssueCloseCompletedSurfacesTheServersRefusal(t *testing.T) {
 func TestIssueCloseCompletedChecksWhatWasRecorded(t *testing.T) {
 	cases := []struct{ name, answer, wantInError string }{
 		{"closed as not planned", issueNotPlannedJSON, "recorded #12 as closed (not planned), not completed; undo it with `kai issue reopen 12`"},
+		{"closed on evidence", `{"number": 12, "state": "closed", "close_reason": "evidence"}`, "recorded #12 as closed (criteria met), not completed"},
 		{"still open", issueEligibleJSON, `#12 is "open", not closed as completed`},
 	}
 	for _, tc := range cases {
@@ -221,6 +227,10 @@ func TestIssueCloseCompletedChecksWhatWasRecorded(t *testing.T) {
 				}
 				if output != "" {
 					t.Errorf("%v: nothing should claim success on stdout, got:\n%s", extra, output)
+				}
+				offersReopen := err != nil && strings.Contains(err.Error(), "kai issue reopen")
+				if wantReopen := tc.answer == issueNotPlannedJSON; offersReopen != wantReopen {
+					t.Errorf("%v: offers reopen = %v, want %v: %v", extra, offersReopen, wantReopen, err)
 				}
 			}
 		})
@@ -251,24 +261,59 @@ func TestIssueCloseRejectsMixedOutcomesBeforeAnyRequest(t *testing.T) {
 	}
 }
 
-// A reopened issue is open again, with nothing left of how it was closed, and
-// can be closed as completed again.
+// One issue is closed, reopened and closed again on a server that keeps its
+// state: closed it refuses completion, reopened it is open with nothing left
+// of how it was closed, and it can be closed as completed again.
 func TestIssueCloseCompletedAfterReopen(t *testing.T) {
-	startIssueServer(t, http.StatusOK, "application/json", issueEligibleJSON)
-	output, err := runIssue(t, "reopen", "12", "--reason", "the redirect broke")
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
-	if want := "#12: reopened\n  open, 2/2 verified\n"; output != want {
-		t.Errorf("reopen output = %q, want %q", output, want)
-	}
+	var mu sync.Mutex
+	current, closes := issueEligibleJSON, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + issueClosePath:
+		case "POST " + issueClosePath + "/close":
+			current = issueCompletedJSON
+			closes++
+		case "POST " + issueClosePath + "/reopen":
+			current = issueEligibleJSON
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, current) // a failed write shows up as the test's own failure
+	}))
+	t.Cleanup(server.Close)
+	signInToIssueServer(t, server.URL)
 
-	fake := startIssueCloseServer(t, issueAnswer{http.StatusOK, issueEligibleJSON}, issueAnswer{http.StatusOK, issueCompletedJSON})
-	if _, err := runIssue(t, "close", "12", "--completed"); err != nil {
-		t.Fatalf("closing a reopened issue: %v", err)
+	const closedLine, openLine = "closed (completed), 2/2 verified\n", "open, 2/2 verified\n"
+	steps := []struct {
+		args        []string
+		wantOutput  string
+		wantInError string
+		wantCloses  int
+	}{
+		{[]string{"close", "12", "--completed"}, "#12: closed as completed\n  " + closedLine, "", 1},
+		{[]string{"close", "12", "--completed"}, "", "The issue is already closed.", 1},
+		{[]string{"reopen", "12", "--reason", "the redirect broke"}, "#12: reopened\n  " + openLine, "", 1},
+		{[]string{"close", "12", "--completed"}, "#12: closed as completed\n  " + closedLine, "", 2},
 	}
-	if got := len(fake.received()); got != 2 {
-		t.Errorf("want a read and a close, got %d requests", got)
+	for index, step := range steps {
+		output, err := runIssue(t, step.args...)
+		if step.wantInError == "" && err != nil {
+			t.Fatalf("step %d %v: %v", index, step.args, err)
+		}
+		if step.wantInError != "" && (err == nil || !strings.Contains(err.Error(), step.wantInError)) {
+			t.Errorf("step %d %v: error = %v, want it to contain %q", index, step.args, err, step.wantInError)
+		}
+		if output != step.wantOutput {
+			t.Errorf("step %d %v: output = %q, want %q", index, step.args, output, step.wantOutput)
+		}
+		mu.Lock()
+		gotCloses := closes
+		mu.Unlock()
+		if gotCloses != step.wantCloses {
+			t.Errorf("step %d %v: %d closes sent in all, want %d", index, step.args, gotCloses, step.wantCloses)
+		}
 	}
 }
 

@@ -49,8 +49,11 @@ func checkIssueClosedCompleted(issue *issueDetail) error {
 		return nil
 	}
 	label := issueLine(issueStateLabel(issue.issueRecord))
-	if issue.State == "closed" {
+	if issue.State == "closed" && issue.CloseReason == "not_planned" {
 		return fmt.Errorf("the server recorded #%d as %s, not completed; undo it with `kai issue reopen %d`", issue.Number, label, issue.Number)
+	}
+	if issue.State == "closed" {
+		return fmt.Errorf("the server recorded #%d as %s, not completed", issue.Number, label)
 	}
 	return fmt.Errorf("the server answered, but #%d is %q, not closed as completed", issue.Number, label)
 }

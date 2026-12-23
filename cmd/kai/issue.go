@@ -298,7 +298,7 @@ func issueStateLabel(issue issueRecord) string {
 	case "":
 		return "closed"
 	}
-	return fmt.Sprintf("closed (%s)", issue.CloseReason)
+	return fmt.Sprintf("closed (%s)", issueLine(issue.CloseReason))
 }
 
 // issueVerdictLabel is the wording for a criterion's verdict.
