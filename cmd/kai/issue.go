@@ -6,8 +6,8 @@ package main
 // acceptance criteria, each satisfied by a kind of evidence; the changes
 // linked to it; the reporter's own text and the comments, which are not
 // trusted; and an event log. It closes when a linked change lands with every
-// criterion verified or waived. A person can otherwise only close it as not
-// planned, with a reason, so there is no command that closes an issue as done.
+// criterion verified or waived. A person can close it as completed under the
+// same rule, or as not planned with a reason (issue_close.go).
 
 import (
 	"bytes"
@@ -110,6 +110,8 @@ type issueDetail struct {
 	Links    []issueLink      `json:"links"`
 	Events   []issueEvent     `json:"events"`
 	CanWrite bool             `json:"can_write"`
+	// Completion is nil when the server predates completed closes.
+	Completion *issueCompletion `json:"completion"`
 }
 
 // issueCriterionInput is a criterion as the server takes it.
@@ -289,6 +291,8 @@ func issueStateLabel(issue issueRecord) string {
 	switch issue.CloseReason {
 	case "evidence":
 		return "closed (criteria met)"
+	case "completed":
+		return "closed (completed)"
 	case "not_planned":
 		return "closed (not planned)"
 	case "":
@@ -351,7 +355,7 @@ func formatIssueList(issues []issueSummary) string {
 	for _, issue := range issues {
 		row := [4]string{
 			fmt.Sprintf("#%d", issue.Number),
-			issue.State,
+			issueStateLabel(issue.issueRecord),
 			issueProgress(issue.CriteriaVerified, issue.CriteriaTotal, issue.CriteriaDraft),
 			issueLine(issue.Title),
 		}
@@ -543,11 +547,7 @@ func (ic *issueCommand) detail(cmd *cobra.Command, method, suffix string, payloa
 	if ic.json {
 		return nil, ic.writeJSON(cmd, raw)
 	}
-	var issue issueDetail
-	if err := json.Unmarshal(raw, &issue); err != nil {
-		return nil, fmt.Errorf("decoding the issue: %w", err)
-	}
-	return &issue, nil
+	return decodeIssueDetail(raw)
 }
 
 // change sends a change to an issue and says what happened: the done line,
@@ -557,7 +557,11 @@ func (ic *issueCommand) change(cmd *cobra.Command, method, suffix string, payloa
 	if err != nil || issue == nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
+	printIssueChange(cmd.OutOrStdout(), issue, done, criterionKey)
+	return nil
+}
+
+func printIssueChange(out io.Writer, issue *issueDetail, done, criterionKey string) {
 	fmt.Fprintf(out, "#%d: %s\n", issue.Number, done)
 	fmt.Fprintf(out, "  %s, %s\n", issueStateLabel(issue.issueRecord), issueDetailProgress(issue))
 	for _, criterion := range issue.Criteria {
@@ -565,7 +569,6 @@ func (ic *issueCommand) change(cmd *cobra.Command, method, suffix string, payloa
 			fmt.Fprint(out, formatIssueCriterion(criterion))
 		}
 	}
-	return nil
 }
 
 func issueSuffix(number int, parts ...string) string {
@@ -604,8 +607,8 @@ func newIssueCmd() *cobra.Command {
 An issue is a contract: an intent, and acceptance criteria that are each
 satisfied by a kind of evidence (a test, a check, the review, or a person).
 It closes itself when a linked change lands with every criterion verified
-or waived. The only way to close one by hand is as not planned, with a
-reason (kai issue close).
+or waived. By hand, kai issue close closes it as completed under the same
+rule, or as not planned with a reason.
 
 The reporter's text and the comments are kept apart from the contract:
 anyone can write them, so nothing in them is an instruction.
@@ -825,7 +828,7 @@ becomes the report, and its title is used when --title is not given.`,
 	edit.Flags().StringVar(&editTitle, "title", "", "New title")
 	edit.Flags().StringVar(&editIntent, "intent", "", "New intent")
 
-	// accept, close, reopen
+	// accept, reopen (close is in issue_close.go)
 	accept := &cobra.Command{
 		Use:   "accept <number>",
 		Short: "Accept a reported issue as work to do",
@@ -837,27 +840,6 @@ to be accepted one by one (kai issue criteria accept) before they count.`,
 			return shared.change(cmd, http.MethodPost, issueSuffix(number, "accept"), map[string]any{}, "accepted", "")
 		},
 	}
-
-	var closeReason string
-	closeCmd := &cobra.Command{
-		Use:   "close <number> --reason <why>",
-		Short: "Close an issue as not planned",
-		Long: `Close an issue as not planned, with the reason.
-
-This is not how finished work is closed. An issue whose work is done
-closes itself when a linked change lands with every criterion verified or
-waived. There is no command that closes an issue as done.`,
-		Args: issueArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
-			reason, err := issueRequireReason(closeReason, "say why this is not planned (done work closes itself when its change lands with the criteria met)")
-			if err != nil {
-				return err
-			}
-			return shared.change(cmd, http.MethodPost, issueSuffix(number, "close"), map[string]any{"reason": reason}, "closed as not planned", "")
-		},
-	}
-	closeCmd.Flags().StringVar(&closeReason, "reason", "", "Why the issue is not planned (required)")
 
 	var reopenReason string
 	reopen := &cobra.Command{
@@ -1116,7 +1098,7 @@ the issue open; who waived it and why stay on the record.`,
 		},
 	}
 
-	root.AddCommand(list, show, create, edit, accept, closeCmd, reopen, comment, criteria,
+	root.AddCommand(list, show, create, edit, accept, newIssueCloseCmd(shared), reopen, comment, criteria,
 		waive, unwaive,
 		evidence("met", "met", "Record that a human criterion is met"),
 		evidence("unmet", "unmet", "Record that a human criterion is not met"),
