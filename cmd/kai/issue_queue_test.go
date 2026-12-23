@@ -133,6 +133,22 @@ func TestIssueListAllReadsAgainWhenIssuesMove(t *testing.T) {
 	}
 }
 
+// The total is that of the state asked for: answerIssuePage counts 7 closed.
+func TestIssueListCountsTheStateAskedFor(t *testing.T) {
+	requests := 0
+	serveIssues(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		answerIssuePage(w, 7, 1, 250, "")
+	})
+	stdout, _, err := runIssueBoth(t, "list", "--state", "closed", "--all")
+	if err != nil || requests != 1 || strings.Contains(stdout, "Showing") {
+		t.Fatalf("%v, %d requests:\n%s", err, requests, stdout)
+	}
+	if stdout, _, err = runIssueBoth(t, "list", "--state", "all"); err != nil || !strings.Contains(stdout, "Showing 7 of 257.") {
+		t.Fatalf("%v\n%s", err, stdout)
+	}
+}
+
 func TestIssueListAllStopsAtARepeatedCursor(t *testing.T) {
 	serveIssues(t, func(w http.ResponseWriter, _ *http.Request) { answerIssuePage(w, 5, 1, 9, "same") })
 	if _, _, err := runIssueBoth(t, "list", "--all"); err == nil || !strings.Contains(err.Error(), "twice") {
@@ -225,6 +241,21 @@ func TestIssueOversizedResponse(t *testing.T) {
 	}
 }
 
+func TestIssueLargestResponse(t *testing.T) {
+	body := []byte(`{"number":12,"title":"T","state":"open"}`)
+	body = append(body, bytes.Repeat([]byte(" "), issueMaxResponse-len(body))...)
+	serveIssues(t, func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write(body); err != nil {
+			t.Error(err)
+		}
+	})
+	stdout, err := runIssue(t, "show", "12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueMustContain(t, stdout, "#12  T")
+}
+
 func TestIssueEditSharing(t *testing.T) {
 	const saved = `{"number":12,"title":"T","state":"open","priority":"high","assignee":{"name":"rae"},"labels":[{"name":"bug"}],"progress":"not_started"}`
 	fake := startIssueServer(t, http.StatusOK, "application/json", saved)
@@ -257,8 +288,14 @@ func TestIssueEditSharing(t *testing.T) {
 func TestIssueSharingOnAnOlderServer(t *testing.T) {
 	startIssueServer(t, http.StatusOK, "application/json", `{"number":12,"title":"T","state":"open"}`)
 	for _, args := range [][]string{{"edit", "12", "--priority", "high"}, {"edit", "12", "--add-label", "bug", "--json"}} {
-		if _, err := runIssue(t, args...); err == nil || !strings.Contains(err.Error(), "ignored them") {
-			t.Errorf("%v: %v", args, err)
+		if stdout, err := runIssue(t, args...); err == nil || !strings.Contains(err.Error(), "ignored them") || strings.Contains(stdout, "edited") {
+			t.Errorf("%v: %v %q", args, err, stdout)
+		}
+	}
+	for _, field := range []string{"--title", "--intent"} {
+		stdout, err := runIssue(t, "edit", "12", field, "New", "--priority", "high")
+		if err == nil || !strings.Contains(err.Error(), "ignored them") || !strings.Contains(stdout, "#12: edited") {
+			t.Errorf("the saved %s is not reported: %v %q", field, err, stdout)
 		}
 	}
 	stdout, err := runIssue(t, "create", "--title", "T", "--assignee", "me")

@@ -782,13 +782,15 @@ in the repo already.`,
 				return errors.New("nothing to change: pass --title, --intent, --assignee, --priority, --add-label or --remove-label")
 			}
 			issue, err := shared.sharingDetail(cmd, http.MethodPatch, issueSuffix(number), payload)
-			if err != nil || issue == nil {
-				return err
+			// An older server saves a title or intent and ignores the rest.
+			_, titleSent := payload["title"]
+			_, intentSent := payload["intent"]
+			if issue != nil && (err == nil || titleSent || intentSent) {
+				out := cmd.OutOrStdout()
+				printIssueChange(out, issue, "edited", "")
+				fmt.Fprint(out, issueIndentLines(formatIssueSharing(issue.issueRecord), "  "))
 			}
-			out := cmd.OutOrStdout()
-			printIssueChange(out, issue, "edited", "")
-			fmt.Fprint(out, issueIndentLines(formatIssueSharing(issue.issueRecord), "  "))
-			return nil
+			return err
 		},
 	}
 	edit.Flags().StringVar(&editTitle, "title", "", "New title")
