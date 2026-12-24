@@ -44,6 +44,8 @@ manual). Every flag after `code` is forwarded to the experience unchanged.
 1. **Creates the semantic graph** in `.kai/` and builds the first capture.
 2. **Imports git history** automatically (for repos with ≤1000 commits) — no prompt.
 3. **Installs git hooks** for auto-capture on commit and auto-push on `git push`.
+   Also adds a hook to this project's Claude Code and Codex settings that records
+   agent sessions in `.kai/loops/`.
 4. **Signs you up for atlas.kaicontext.com** in-place: asks for your email, emails you
    a login link, you paste the token back, and Kai creates a personal org named
    after you plus a repo for the current directory. Your first push goes out at
