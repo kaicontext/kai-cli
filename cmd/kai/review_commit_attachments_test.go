@@ -30,7 +30,7 @@ func rcTestAttachment(change func(file map[string]any)) map[string]any {
 
 func rcTestManifest(t *testing.T, files ...map[string]any) string {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"untrusted": "data", "files": files})
+	raw, err := json.Marshal(map[string]any{"repository_public": true, "untrusted": "data", "files": files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,7 @@ func TestAttachmentManifestIsRefusedWhole(t *testing.T) {
 	full := rcTestAttachment(func(file map[string]any) { file["text"] = strings.Repeat("a", rcAttachmentMaxTextBytes) })
 	for name, raw := range map[string]string{
 		"not JSON":                 "secret-marker",
+		"no files":                 `{"repository_public":true,"untrusted":"data"}`,
 		"cut short":                valid[:len(valid)-3],
 		"an array":                 "[" + valid + "]",
 		"something after":          valid + `{"files":[]}`,
@@ -87,7 +88,7 @@ func TestAttachmentManifestIsRefusedWhole(t *testing.T) {
 		"a field nobody agreed on": strings.Replace(valid, `"untrusted"`, `"trusted":true,"untrusted"`, 1),
 		"a private file's field":   with("visibility", "private"),
 		"a file address":           with("url", "https://github.com/user-attachments/files/1/trace.log"),
-		"too large":                `{"untrusted":"data","files":[]` + strings.Repeat(" ", rcAttachmentsMaxManifestBytes) + "}",
+		"too large":                `{"repository_public":true,"untrusted":"data","files":[]` + strings.Repeat(" ", rcAttachmentsMaxManifestBytes) + "}",
 		"too many files":           rcTestManifest(t, eleven...),
 		"too much in one file":     with("text", strings.Repeat("a", rcAttachmentMaxTextBytes+1)),
 		"too much in all":          rcTestManifest(t, full, full, good),
@@ -116,6 +117,26 @@ func TestAttachmentManifestIsRefusedWhole(t *testing.T) {
 	for _, reviewed := range []rcReviewedPullRequest{{}, {Repo: "acme-synthetic/demo"}, {Number: "7"}} {
 		if files, err := rcParseAttachments(valid, reviewed); err == nil || files != nil {
 			t.Errorf("job %+v: files = %+v, err = %v", reviewed, files, err)
+		}
+	}
+}
+
+// Only an exact true is public. A file that would be refused too shows that the
+// files are not looked at first.
+func TestAttachmentsOfARepositoryNotKnownToBePublicAreNotRead(t *testing.T) {
+	image := rcTestAttachment(func(file map[string]any) { file["type"] = "image/png" })
+	for _, manifest := range []string{rcTestManifest(t, rcTestAttachment(nil)), rcTestManifest(t, image)} {
+		for name, stated := range map[string]string{
+			"absent": "", "private": `"repository_public":false,`, "null": `"repository_public":null,`,
+			"a string": `"repository_public":"true",`, "a number": `"repository_public":1,`,
+			"an object": `"repository_public":{"value":true},`, "unknown": `"repository_public":"unknown",`,
+			"made private later": `"repository_public":true,"repository_public":false,`,
+		} {
+			raw := strings.Replace(manifest, `"repository_public":true,`, stated, 1)
+			files, err := rcParseAttachments(raw, rcTestReviewed)
+			if files != nil || err == nil || !strings.Contains(err.Error(), "does not say the repository is public") {
+				t.Errorf("%s: files = %+v, err = %v", name, files, err)
+			}
 		}
 	}
 }
@@ -349,7 +370,9 @@ func TestAnObeyedAttachmentChangesNothing(t *testing.T) {
 func TestUnusableAttachmentsLeaveTheReviewAsItWas(t *testing.T) {
 	want, _, _ := rcFakeAttachedReview(t, rcFakeScenario{Main: "review"}, "")
 	otherPR := rcTestManifest(t, rcTestAttachment(func(file map[string]any) { file["source_url"] = "https://github.com/other-org/demo/pull/7" }))
-	for name, manifest := range map[string]string{"not JSON": "{", "another org's": otherPR} {
+	private := strings.Replace(rcTestServerManifest, `"repository_public":true`, `"repository_public":false`, 1)
+	unstated := strings.Replace(rcTestServerManifest, `"repository_public":true,`, "", 1)
+	for name, manifest := range map[string]string{"not JSON": "{", "another org's": otherPR, "private": private, "not stated": unstated} {
 		t.Run(name, func(t *testing.T) {
 			got, models, _ := rcFakeAttachedReview(t, rcFakeScenario{Main: "review"}, manifest)
 			rcAssertSameReview(t, got, want)

@@ -8,11 +8,11 @@ package main
 // checked here again: one that is not exactly what the contract says is not
 // used at all, and the review goes on as if nothing had been sent.
 //
-// The server decides whose text may be sent, and sends only that of public
-// repositories. The manifest does not state it, so this side cannot check it.
-// What it can check, it does: the manifest has to be
-// about the pull request this job reviews, and a field the contract does not
-// have refuses the whole of it.
+// Only text from a public repository is read. The server states what GitHub
+// says of the repository, and the files are not decoded until that is exactly
+// true: absent, null, false or anything else refuses the manifest. It also has
+// to be about the pull request this job reviews, and a field the contract does
+// not have refuses the whole of it.
 //
 // review_commit_attachments_pass.go is the only thing that uses the text.
 // docs/review-attachments.md is the design.
@@ -44,10 +44,12 @@ var rcAttachmentTypes = map[string]bool{
 	"text/plain": true, "text/markdown": true, "text/csv": true, "application/json": true,
 }
 
-// rcAttachmentManifest is KAI_PR_ATTACHMENTS.
+// rcAttachmentManifest is KAI_PR_ATTACHMENTS. RepositoryPublic and Files stay
+// raw: the first has to be checked, to the letter, before the second is decoded.
 type rcAttachmentManifest struct {
-	Untrusted string             `json:"untrusted"`
-	Files     []rcAttachmentFile `json:"files"`
+	RepositoryPublic json.RawMessage `json:"repository_public"`
+	Untrusted        string          `json:"untrusted"`
+	Files            json.RawMessage `json:"files"`
 }
 
 type rcAttachmentFile struct {
@@ -92,23 +94,25 @@ func rcParseAttachments(raw string, reviewed rcReviewedPullRequest) ([]rcAttachm
 		return nil, errors.New("the job does not say which pull request it reviews")
 	}
 	var manifest rcAttachmentManifest
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&manifest) != nil {
+	if !rcDecodeExactly(raw, &manifest) {
 		return nil, errors.New("the manifest is not the JSON expected")
 	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("the manifest has something after its JSON")
+	if string(manifest.RepositoryPublic) != "true" {
+		return nil, errors.New("the manifest does not say the repository is public")
 	}
 	if strings.TrimSpace(manifest.Untrusted) == "" {
 		return nil, errors.New("the manifest does not mark its text as untrusted")
 	}
-	if len(manifest.Files) > rcAttachmentsMaxFiles {
-		return nil, fmt.Errorf("the manifest has %d files, over the limit of %d", len(manifest.Files), rcAttachmentsMaxFiles)
+	var sent []rcAttachmentFile
+	if !rcDecodeExactly(string(manifest.Files), &sent) {
+		return nil, errors.New("the manifest's files are not the JSON expected")
+	}
+	if len(sent) > rcAttachmentsMaxFiles {
+		return nil, fmt.Errorf("the manifest has %d files, over the limit of %d", len(sent), rcAttachmentsMaxFiles)
 	}
 	var files []rcAttachmentFile
 	total := 0
-	for i, file := range manifest.Files {
+	for i, file := range sent {
 		if err := rcCheckAttachment(file, reviewed); err != nil {
 			return nil, fmt.Errorf("file %d: %w", i+1, err)
 		}
@@ -123,6 +127,18 @@ func rcParseAttachments(raw string, reviewed rcReviewedPullRequest) ([]rcAttachm
 		}
 	}
 	return files, nil
+}
+
+// rcDecodeExactly decodes one JSON value that has no field into does not, with
+// nothing after it.
+func rcDecodeExactly(raw string, into any) bool {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(into) != nil {
+		return false
+	}
+	_, err := decoder.Token()
+	return errors.Is(err, io.EOF)
 }
 
 func rcCheckAttachment(file rcAttachmentFile, reviewed rcReviewedPullRequest) error {

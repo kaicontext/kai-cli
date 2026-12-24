@@ -30,13 +30,15 @@ model's words. A published one has the origin stage `attachments`.
 ## The manifest
 
 ```json
-{"untrusted": "…", "files": [{"name": "trace.log", "source": "description",
+{"repository_public": true, "untrusted": "…", "files": [{"name": "trace.log", "source": "description",
   "source_url": "https://github.com/owner/repo/pull/7", "type": "text/plain",
   "truncated": false, "text": "…"}]}
 ```
 
 All of it is refused, and the log says why without quoting it, if:
 
+- `repository_public` is not exactly `true`. Absent, `null`, `false` or anything
+  else counts as private, and the files are not decoded;
 - it is not UTF-8 JSON of exactly these fields, or `untrusted` is empty;
 - it is over 64 KB, has over 10 files, over 8 KB of text in one or 16 KB in all;
 - a type is not one of `text/plain`, `text/markdown`, `text/csv`, `application/json`;
@@ -47,15 +49,12 @@ Then control and invisible characters are removed, and web addresses.
 
 ## Open decisions
 
-1. **Should the manifest say the repository is public?** Only the server knows,
-   and only it checks. A `visibility` field would let the reviewer refuse too.
-   Both sides change together: today an extra field refuses the manifest.
-2. **Is one more model call right?** Only for a review that was sent files, on
+1. **Is one more model call right?** Only for a review that was sent files, on
    the review's own model.
-3. **Is removing addresses right?** A log loses the URL that failed.
-4. **Should a finding say that an attached file led to it?** It is recorded, not
+2. **Is removing addresses right?** A log loses the URL that failed.
+3. **Should a finding say that an attached file led to it?** It is recorded, not
    shown.
-5. **Should such a finding need a second finder?** Where a review asks for two
+4. **Should such a finding need a second finder?** Where a review asks for two
    voices, a claim only an attachment suggested is withheld.
-6. **May a withheld claim be kept in the record?** The model may have repeated
+5. **May a withheld claim be kept in the record?** The model may have repeated
    something from the file in it.
