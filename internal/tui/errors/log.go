@@ -24,9 +24,9 @@ import (
 // write failures are swallowed; the user-facing operation
 // completes regardless of whether the log entry landed.
 
-// errorLogEntry is the on-disk shape. Fields chosen to match
-// what telemetry's PostHog event carries so the two stay
-// trivially queryable side-by-side.
+// errorLogEntry is the on-disk shape. kind, severity and
+// auto_repaired match the telemetry event; the headline, raw
+// message and context are only ever here.
 type errorLogEntry struct {
 	Timestamp    string         `json:"ts"`
 	KaiVersion   string         `json:"kai_version"`
