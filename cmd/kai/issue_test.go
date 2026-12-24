@@ -573,7 +573,10 @@ func TestIssueVerbsRejectBadInputBeforeAnyRequest(t *testing.T) {
 		{[]string{"show", "twelve"}, "not an issue number"},
 		{[]string{"edit", "12"}, "nothing to change"},
 		{[]string{"comment", "12"}, "needs text"},
+		{[]string{"comment", "12", " \n\t\r\n "}, "needs text"},
+		{[]string{"comment", "12", "-m", " \n\t\r\n "}, "needs text"},
 		{[]string{"comment", "12", "a", "-m", "b"}, "not both"},
+		{[]string{"comment", "12", "caf\xe9"}, "not valid UTF-8"},
 		{[]string{"criteria", "add", "12", "check=No target"}, "names what proves it"},
 		{[]string{"criteria", "edit", "12", "c1"}, "nothing to change"},
 		{[]string{"criteria", "edit", "12", "c1", "--kind", "vibes"}, "--kind must be"},
@@ -592,6 +595,93 @@ func TestIssueVerbsRejectBadInputBeforeAnyRequest(t *testing.T) {
 	}
 	if requests := fake.received(); len(requests) != 0 {
 		t.Errorf("no request should be sent, got %+v", requests)
+	}
+}
+
+// TestIssueCommentIsSentAndReadBackExactly posts a comment each way the
+// command takes one to a control plane that keeps it, and reads it back with
+// `kai issue show --json`: what was typed, what was sent and what is printed
+// are the same bytes.
+func TestIssueCommentIsSentAndReadBackExactly(t *testing.T) {
+	bodies := map[string]string{
+		"plain text":            "Reproduced on v2.3",
+		"indented code first":   "    first := 1\n\tsecond := 2\n\nthen prose",
+		"hard break at the end": "one line  \nanother  ",
+		"newlines at both ends": "\n\n# Evidence\n\n",
+		"CRLF":                  "first\r\n\r\nsecond\r\n",
+		"list":                  "- one\n  - nested\n    1. deeper\n- two\n",
+		"fence":                 "```go\n\tif a < b && c > d {\n\t}\n```\n",
+		"links":                 "[PR](https://example.com/p?a=1&b=2) <https://example.com>\nhttps://example.com/x\n",
+		"quotes and unicode":    "  \"quoted\" \\n café 界 \u2028 🎉\u00a0",
+	}
+	inputs := map[string]func(body string) []string{
+		"argument":  func(body string) []string { return []string{"comment", "12", "--", body} },
+		"-m":        func(body string) []string { return []string{"comment", "12", "-m", body} },
+		"--message": func(body string) []string { return []string{"comment", "12", "--message=" + body} },
+	}
+	for bodyName, body := range bodies {
+		for inputName, input := range inputs {
+			t.Run(bodyName+"/"+inputName, func(t *testing.T) {
+				stored := startIssueCommentServer(t)
+				output, err := runIssue(t, input(body)...)
+				if err != nil {
+					t.Fatalf("comment: %v", err)
+				}
+				if !strings.HasPrefix(output, "#12: comment recorded\n") {
+					t.Errorf("output = %q", output)
+				}
+				if sent := stored(); len(sent) != 1 || sent[0] != body {
+					t.Fatalf("sent %q, want only %q", sent, body)
+				}
+				shown, err := runIssue(t, "show", "12", "--json")
+				if err != nil {
+					t.Fatalf("show: %v", err)
+				}
+				var issue issueDetail
+				if err := json.Unmarshal([]byte(shown), &issue); err != nil {
+					t.Fatalf("show --json printed %q: %v", shown, err)
+				}
+				if len(issue.Events) != 1 || issue.Events[0].Body != body {
+					t.Errorf("read back %+v, want one comment %q", issue.Events, body)
+				}
+			})
+		}
+	}
+}
+
+// startIssueCommentServer is a signed-in control plane that keeps the
+// comments posted to issue 12 and answers with them. It returns a function
+// that lists them.
+func startIssueCommentServer(t *testing.T) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var comments []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodPost {
+			var input struct {
+				Body string `json:"body"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Errorf("decoding the comment: %v", err)
+			}
+			comments = append(comments, input.Body)
+		}
+		issue := issueDetail{issueRecord: issueRecord{Number: 12, State: "open"}}
+		for _, comment := range comments {
+			issue.Events = append(issue.Events, issueEvent{Kind: "comment", Body: comment})
+		}
+		if err := json.NewEncoder(w).Encode(issue); err != nil {
+			t.Errorf("answering: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	signInToIssueServer(t, server.URL)
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), comments...)
 	}
 }
 

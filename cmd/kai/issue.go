@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kaicontext/kai-engine/clientid"
 	"github.com/spf13/cobra"
@@ -171,6 +172,20 @@ func parseIssueNumber(arg string) (int, error) {
 		return 0, fmt.Errorf("%q is not an issue number (use 12 or #12)", arg)
 	}
 	return number, nil
+}
+
+// checkIssueCommentBody refuses a comment that has no text, or that JSON
+// cannot carry unchanged: encoding replaces invalid UTF-8 without an error.
+// The body itself is never altered, because space at either end can be
+// Markdown (an indented code block, a hard line break).
+func checkIssueCommentBody(body string) error {
+	if strings.TrimSpace(body) == "" {
+		return errors.New("a comment needs text: kai issue comment <number> <text>")
+	}
+	if !utf8.ValidString(body) {
+		return errors.New("the comment is not valid UTF-8 text, so it cannot be sent unchanged; nothing was sent")
+	}
+	return nil
 }
 
 // issueClient calls one repo's issues API on the control plane.
@@ -834,9 +849,14 @@ to be accepted one by one (kai issue criteria accept) before they count.`,
 		Use:   "comment <number> [text]",
 		Short: "Comment on an issue",
 		Long: `Add a comment to an issue. A comment is discussion: it is not part of
-the contract and changes no criterion.`,
+the contract and changes no criterion.
+
+The text is Markdown and is sent exactly as given, with its leading and
+trailing spaces and newlines. Give text that starts with a dash, such as a
+list, with -m.`,
 		Example: `  kai issue comment 12 "Reproduced on v2.3"
-  kai issue comment 12 -m "Reproduced on v2.3"`,
+  kai issue comment 12 -m "Reproduced on v2.3"
+  kai issue comment 12 -m "- Reproduced on v2.3"`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
 				return err
@@ -853,8 +873,8 @@ the contract and changes no criterion.`,
 				}
 				body = args[1]
 			}
-			if body = strings.TrimSpace(body); body == "" {
-				return errors.New("a comment needs text: kai issue comment <number> <text>")
+			if err := checkIssueCommentBody(body); err != nil {
+				return err
 			}
 			return shared.change(cmd, http.MethodPost, issueSuffix(number, "comments"), map[string]any{"body": body}, "comment recorded", "")
 		},
