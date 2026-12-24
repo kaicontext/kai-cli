@@ -10,7 +10,7 @@ Kai understands what code *means* — functions, dependencies, behavior impact �
 not just which lines changed. This semantic graph powers precise CI,
 context-aware IDEs, and verifiable AI coding agents.
 
-[atlas.kaicontext.com](https://atlas.kaicontext.com) · [Docs](https://docs.kaicontext.com) · [Slack](https://join.slack.com/t/kailayer/shared_invite/zt-3q8ulczwl-vkZ05GQH~kwudonmH53hGg)
+[atlas.kaicontext.com](https://atlas.kaicontext.com) · [Docs](https://docs.kaicontext.com) · [Contact](https://kaicontext.com/contact/)
 
 ---
 
@@ -288,5 +288,6 @@ See [LICENSE](LICENSE).
 
 ## Community & Contributing
 
-- [Slack](https://join.slack.com/t/kailayer/shared_invite/zt-3q8ulczwl-vkZ05GQH~kwudonmH53hGg)
+- [Issues](https://github.com/kaicontext/kai-cli/issues)
+- [Contact us](https://kaicontext.com/contact/)
 - [Contributing guidelines](CONTRIBUTING.md)
