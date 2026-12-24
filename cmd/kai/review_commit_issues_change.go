@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -189,11 +190,20 @@ func rcReadJudgeChange(ctx context.Context, base, head string, maxBytes int) (rc
 }
 
 func rcJudgeCommit(ctx context.Context, name string) (string, error) {
-	resolved, err := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}").Output()
+	resolved, err := rcJudgeGit(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}")
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(resolved)), nil
+	return strings.TrimSpace(resolved), nil
+}
+
+// rcJudgeGit runs git and returns what it printed. WaitDelay bounds the wait
+// for a cancelled git whose own children still hold its output open.
+func rcJudgeGit(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	return string(out), err
 }
 
 // rcJudgeGitDiff is the change from where head left base, as GitHub shows a
@@ -204,8 +214,7 @@ func rcJudgeGitDiff(ctx context.Context, baseSHA, headSHA string, format ...stri
 		"--find-renames", "--ignore-submodules=none", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/"}
 	args = append(args, format...)
 	args = append(args, baseSHA+"..."+headSHA, "--")
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
-	return string(out), err
+	return rcJudgeGit(ctx, args...)
 }
 
 // rcRawEntry is one changed file as `git diff --raw -z` lists it.
