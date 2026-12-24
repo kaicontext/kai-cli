@@ -2,7 +2,7 @@
 
 Thanks for your interest in contributing to Kai. This guide covers what we accept, how to set up a development environment, and how to submit changes.
 
-Have questions? Join us on [Slack](https://join.slack.com/t/kailayer/shared_invite/zt-3q8ulczwl-vkZ05GQH~kwudonmH53hGg).
+Have questions? [Open an issue](https://github.com/kaicontext/kai-cli/issues) or [contact us](https://kaicontext.com/contact/).
 
 ## Scope
 
@@ -49,7 +49,7 @@ These boundaries protect the architectural separation between the core engine an
 
 - Initial review within 5 business days
 - Major design discussions may take longer
-- If your PR has been waiting, ping us on Slack or in the PR
+- If your PR has been waiting, comment on the PR
 
 ### Decision authority
 
@@ -252,4 +252,4 @@ Vulnerabilities should not be submitted as public issues. See [SECURITY.md](SECU
 
 ## Questions
 
-Open a [discussion](https://github.com/kaicontext/kai-cli/discussions) or join [Slack](https://join.slack.com/t/kailayer/shared_invite/zt-3q8ulczwl-vkZ05GQH~kwudonmH53hGg).
+[Open an issue](https://github.com/kaicontext/kai-cli/issues) or [contact us](https://kaicontext.com/contact/).
