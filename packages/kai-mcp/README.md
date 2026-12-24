@@ -1,67 +1,22 @@
 # kai-mcp
 
-MCP server for [Kai](https://kaicontext.com) — semantic code intelligence for AI coding assistants.
+npm wrapper that downloads the [Kai](https://kaicontext.com) CLI and runs
+`kai mcp serve`.
 
-## Quick Install
-
-```bash
-claude mcp add kai -- npx -y kai-mcp
-```
-
-## What It Does
-
-Gives your AI coding assistant (Claude Code, Cursor, etc.) access to Kai's semantic graph — call graphs, dependency maps, impact analysis, and test coverage — via the [Model Context Protocol](https://modelcontextprotocol.io).
-
-## Setup
-
-### Claude Code
+**The published version, 0.32.99, does not install.** Its download address no
+longer exists, so it fails with HTTP 404. Install the CLI instead:
 
 ```bash
-claude mcp add kai -- npx -y kai-mcp
+curl -sSL https://get.kaicontext.com | sh
+claude mcp add kai -- kai mcp serve
 ```
 
-### Cursor
-
-Add to `.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "kai": {
-      "command": "npx",
-      "args": ["-y", "kai-mcp"]
-    }
-  }
-}
-```
-
-### Generic stdio
+If you added the wrapper before, remove it first:
 
 ```bash
-npx -y kai-mcp
+claude mcp remove kai
 ```
 
-## Tools
-
-| Tool | Description |
-|------|-------------|
-| `kai_symbols` | List symbols in a file (functions, classes, methods) |
-| `kai_callers` | Find all callers of a symbol |
-| `kai_callees` | Find all symbols called by a symbol |
-| `kai_dependents` | Find files that depend on a file |
-| `kai_dependencies` | Find files a file depends on |
-| `kai_tests` | Find tests covering a file |
-| `kai_diff` | Semantic diff between two refs |
-| `kai_context` | Bundled context for a file/symbol |
-| `kai_impact` | Transitive downstream impact analysis |
-| `kai_files` | List files in the repo with language/module filters |
-| `kai_status` | Check graph freshness |
-| `kai_refresh` | Re-capture the semantic graph |
-
-No setup required — the server lazily initializes the Kai semantic graph on first use.
-
-## Links
-
-- [Full docs](https://github.com/kaicontext/kai-cli/blob/main/docs/mcp.md)
-- [Kai](https://kaicontext.com)
-- [GitHub](https://github.com/kaicontext/kai-cli)
+Tools, the API key `kai_review` needs, and other MCP clients are covered in the
+[MCP Server section](https://github.com/kaicontext/kai-cli#mcp-server) of the
+main README.
