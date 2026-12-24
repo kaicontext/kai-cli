@@ -592,7 +592,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "  issue criteria: %d linked issue(s), %d review criterion(s) to judge (model %s)\n",
 			len(linkedIssues.Issues), rcReviewCriteriaCount(linkedIssues), issueJudgeModel)
 		issueJudgeAsk := rcIssueJudgeAsk(prov, issueJudgeModel, rcStageEffort(rcStageIntent))
-		collectIssueCriteria = rcStartIssueCriteria(ctx, linkedIssues, diff, issueJudgeAsk, os.Stderr)
+		issueJudgeChange := rcBuildJudgeChange(ctx, rcIssueJudgeBase(os.Getenv("KAI_BASE_SHA"), reviewCommitBase, hash), hash, diff, maxReviewCommitDiffBytes)
+		if gap := issueJudgeChange.gap(); gap != "" {
+			fmt.Fprintf(os.Stderr, "  issue criteria: no criterion can be met: %s\n", gap)
+		}
+		collectIssueCriteria = rcStartIssueCriteria(ctx, linkedIssues, issueJudgeChange, issueJudgeAsk, os.Stderr)
 	}
 
 	mode := "review-commit --deep"

@@ -48,7 +48,8 @@ const (
 // rcIssueEvidenceTimeout bounds one attempt, and rcIssueEvidenceRetryWait is
 // the pause before the next.
 var (
-	rcIssueEvidenceTimeout   = 20 * time.Second
+	// The server checks the changed files against GitHub before it answers.
+	rcIssueEvidenceTimeout   = 30 * time.Second
 	rcIssueEvidenceRetryWait = 3 * time.Second
 )
 
@@ -113,6 +114,11 @@ type rcIssueEvidenceRequest struct {
 	BaseSHA  string                     `json:"base_sha"`
 	Source   string                     `json:"source"`
 	Criteria []rcIssueEvidenceCriterion `json:"criteria"`
+	// Manifest and JudgeRuns are what the results in Criteria were worked out
+	// from: the server works them out again itself. Both are left out for a
+	// server that does not take them (rcIssueJudgeRunRequests).
+	Manifest  *rcJudgeManifest          `json:"manifest,omitempty"`
+	JudgeRuns []rcIssueJudgeRunEvidence `json:"judge_runs,omitempty"`
 }
 
 // rcIssueEvidenceRefusal is one criterion the control plane did not record.
@@ -153,7 +159,7 @@ func rcIssueEvidenceCriteria(report *rcIssueCriteriaReport) []rcIssueEvidenceCri
 
 // rcIssueEvidenceBody builds the request for a report.
 func rcIssueEvidenceBody(target rcIssueEvidenceTarget, report *rcIssueCriteriaReport) rcIssueEvidenceRequest {
-	return rcIssueEvidenceRequest{
+	request := rcIssueEvidenceRequest{
 		Repo:     target.Repo,
 		PRNumber: target.PRNumber,
 		HeadSHA:  target.HeadSHA,
@@ -161,6 +167,10 @@ func rcIssueEvidenceBody(target rcIssueEvidenceTarget, report *rcIssueCriteriaRe
 		Source:   rcIssueEvidenceSource,
 		Criteria: rcIssueEvidenceCriteria(report),
 	}
+	if runs := rcIssueJudgeRunRequests(report); len(runs) > 0 {
+		request.Manifest, request.JudgeRuns = report.Manifest, runs
+	}
+	return request
 }
 
 var rcDNSLabelRe = regexp.MustCompile(`^[a-zA-Z0-9-]+$`)
