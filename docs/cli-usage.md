@@ -177,6 +177,22 @@ A `test` criterion can be written but not yet met: it needs proof that the test
 fails without the change and passes with it, and nothing produces that. The CLI
 warns and carries on. Use `check:<name>`, `review` or `human` for now.
 
+`kai issue show` prints each criterion's version after "as shown". Give it back
+to act only on what you read:
+
+```bash
+kai issue show 12                                     # … as shown: c1.85129bb0b36074c1…
+kai issue waive 12 c1.85129bb0b36074c1… --reason "Out of scope"
+```
+
+It works for `criteria edit`, `criteria rm`, `criteria accept`, `waive`,
+`unwaive`, `met` and `unmet`. If somebody has since changed the wording, whether
+it counts or the waiver, nothing is changed and the command says so; read the
+issue again and decide again. The CLI never does that for you. A server that
+does not know versions changes nothing either. Newer proof, or a new commit on a
+linked change, does not stop a command. Plain `c1` still means whatever is there
+now.
+
 ### `kai changeset`
 
 Create and list changesets (the diff between two snapshots).
