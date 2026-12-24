@@ -655,6 +655,18 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			}
 		}
 		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain))
+		// Files attached to the pull request (review_commit_attachments.go).
+		// Nil, and nothing is asked, unless the job was sent some. Not on a
+		// local review: nothing sends it any.
+		var collectAttachmentClaims func() []string
+		if !reviewCommitLocal {
+			attachedFiles, attachedErr := rcAttachmentsFromEnv()
+			if attachedErr != nil {
+				fmt.Fprintf(os.Stderr, "  attached files: not used, %v\n", attachedErr)
+			}
+			attachmentsAsk := rcAttachmentsAsk(prov, model, rcStageEffort(rcStageMain))
+			collectAttachmentClaims = rcStartAttachmentsPass(ctx, attachedFiles, diff, rcPathsOf(files), attachmentsAsk, os.Stderr)
+		}
 		// The publication gate reads the reviewed commit to settle what the
 		// reviewer's own tool results do not show (review_commit_repo.go).
 		gateCtx := rcWithRepo(ctx, rcNewRepo(reviewCommitBase, ref, hash))
@@ -683,7 +695,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			RawDiff:         rawDiff,
 			RunAgent:        rcRunAgent,
 		})
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane)
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, collectAttachmentClaims, testLane)
 		if err != nil {
 			return err
 		}
@@ -1109,7 +1121,7 @@ func rcRepoHeader(repo string) string {
 // focus, when not nil, is a re-review's files to read again
 // (review_commit_rescope.go): the turn budget and the coverage gate are sized
 // to it rather than to every changed file.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane) (string, *rcIncomplete, error) {
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, collectAttachmentClaims func() []string, testLane *rcTestLane) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1578,6 +1590,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// A point whose every cited line is a comment is a nit, whatever
 		// the model called it (review_commit_nitline.go).
 		raw = rcMarkCommentNits(raw, func(path string) ([]string, bool) { return rcFileLines(hash, path) })
+		// What the attached files point to joins last, so a repeat folds into
+		// the point it repeats and never the other way round
+		// (review_commit_attachments_pass.go). Not without a review to join.
+		withoutAttachments := raw
+		var attachmentClaims []string
+		if collectAttachmentClaims != nil && !sweepOnly {
+			raw, attachmentClaims = rcWithAttachmentClaims(raw, collectAttachmentClaims(), finders)
+		}
 		fmt.Fprintln(os.Stderr, "  challenging proposed defects before publication…")
 		gateModel := rcChallengeModel(model)
 		if gateModel != model {
@@ -1592,9 +1612,21 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		gateWork := &rcGateWork{}
 		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, gateWork)
+		if err != nil && len(attachmentClaims) > 0 {
+			// The added claims may be why: the review must not be lost to them.
+			fmt.Fprintf(os.Stderr, "  review challenge incomplete (%v); checking again without the attached files' claims\n", err)
+			raw, attachmentClaims = withoutAttachments, nil
+			if checkInput != nil {
+				checkInput.Draft = raw
+			}
+			res, err = rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, gateWork)
+		}
 		gateWork.record(rcRun, rcGateStage(publicationCtx))
 		if err == nil {
 			res.CheckInput = checkInput
+			if n := rcWithholdAttachmentClaims(res, attachmentClaims); n > 0 {
+				fmt.Fprintf(os.Stderr, "  attached files: %d claim(s) not proven from the code were withheld\n", n)
+			}
 			if n := rcWithholdUnsettledSweep(res, sw.Issues); n > 0 {
 				fmt.Fprintf(os.Stderr, "  sweep: %d proposal(s) the check could not settle were withheld\n", n)
 			}

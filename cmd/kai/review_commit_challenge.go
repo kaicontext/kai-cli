@@ -267,6 +267,9 @@ type rcAllegationResult struct {
 	// unchecked: the check never ran to a verdict (its batch failed), as
 	// opposed to a check that looked and could not settle it.
 	unchecked bool
+	// rescued: published on its score against the check's own verdict
+	// (rcScoredStatus).
+	rescued bool
 	// stages are the stages behind this allegation's own bullet
 	// (rcRecordProposers), widened to its vote group by rcCountVotes.
 	stages []string
@@ -1218,7 +1221,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 			if st, why := rcScoredStatus(r.Status, r.Reason, *check.Confidence, check.Impact, hasEvidence); st != r.Status {
 				fmt.Fprintf(os.Stderr, "  challenge score: %s → %s at confidence %d/10, impact %s — %s\n", r.Status, st, *check.Confidence, rcImpactOr(check.Impact), rcOneLine(check.Issue, 90))
 				r.Reason = why + " " + r.Reason
-				r.Status = st
+				r.Status, r.rescued = st, true
 			}
 		}
 		if r.Status == rcStatusSupported && findingText == "" {
