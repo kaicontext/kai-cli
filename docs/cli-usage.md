@@ -143,6 +143,40 @@ kai review export <id> --markdown     # Export as markdown
 kai review export <id> --html         # Export as HTML
 ```
 
+### `kai issue`
+
+Work with a repo's Kai issues on the server. `kai issue --help` lists every
+command. These need a server that has them; on an older one they say so instead
+of quietly doing less.
+
+```bash
+kai issue list --search timeout --sort number
+kai issue list --assignee me --sort priority          # your queue, urgent first
+kai issue list --priority urgent --priority high      # either
+kai issue list --label bug --label ui                 # both
+kai issue list --all                                  # past the first 100
+
+kai issue edit 12 --assignee me --priority high
+kai issue edit 12 --add-label bug --remove-label ui   # labels must exist already
+```
+
+Agents claim an issue so that two do not take the same one:
+
+```bash
+kai issue claim 12 --agent codex        # prints a claim id and the brief
+kai issue heartbeat 12 --claim <id>     # keep it another 30 minutes
+kai issue release 12 --claim <id> --note "Blocked on the API"
+kai issue release 12 --override         # end another agent's claim; logged
+```
+
+A claim runs out by itself. It is not an assignment, which names a person, and
+it does not start a Cloud Agent task. It never stops anyone from editing or
+closing the issue.
+
+A `test` criterion can be written but not yet met: it needs proof that the test
+fails without the change and passes with it, and nothing produces that. The CLI
+warns and carries on. Use `check:<name>`, `review` or `human` for now.
+
 ### `kai changeset`
 
 Create and list changesets (the diff between two snapshots).

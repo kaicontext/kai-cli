@@ -42,16 +42,13 @@ type issueRecord struct {
 	CreatedAt         int64  `json:"created_at"`
 	UpdatedAt         int64  `json:"updated_at"`
 	ClosedAt          int64  `json:"closed_at"`
-}
-
-type issueSummary struct {
-	issueRecord
-	// CriteriaTotal counts accepted criteria; drafts are counted apart.
-	CriteriaTotal int `json:"criteria_total"`
-	// CriteriaVerified counts accepted criteria that are verified or waived.
-	CriteriaVerified int `json:"criteria_verified"`
-	CriteriaDraft    int `json:"criteria_draft"`
-	Links            int `json:"links"`
+	// The rest is absent from a server that predates each of them. Priority
+	// is always set by one that does not ("none" for no priority).
+	Priority string       `json:"priority"`
+	Assignee *issuePerson `json:"assignee"`
+	Labels   []issueLabel `json:"labels"`
+	Claim    *issueClaim  `json:"claim"`
+	Progress string       `json:"progress"`
 }
 
 type issueEvidence struct {
@@ -186,6 +183,10 @@ func (client *issueClient) path(suffix string) string {
 	return fmt.Sprintf("/api/v1/orgs/%s/repos/%s/issues%s", client.org, client.repo, suffix)
 }
 
+// issueMaxResponse is the most bytes read of one answer. A page holds up to
+// 500 issues with their reports.
+const issueMaxResponse = 64 << 20
+
 // issueServerError is the server's {"error", "details"} body.
 func issueServerError(status int, raw []byte) error {
 	var body struct {
@@ -234,9 +235,12 @@ func (client *issueClient) call(method, path, accept string, payload any) ([]byt
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, issueMaxResponse+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading the server's response (HTTP %d): %w", resp.StatusCode, err)
+	}
+	if len(raw) > issueMaxResponse {
+		return nil, fmt.Errorf("the server's response is over %d MB, too large to read", issueMaxResponse>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, issueServerError(resp.StatusCode, raw)
@@ -350,26 +354,6 @@ func issueDetailProgress(issue *issueDetail) string {
 	return issueProgress(verified, total, drafts)
 }
 
-func formatIssueList(issues []issueSummary) string {
-	var out strings.Builder
-	numWidth, stateWidth, progressWidth := 0, 0, 0
-	rows := make([][4]string, 0, len(issues))
-	for _, issue := range issues {
-		row := [4]string{
-			fmt.Sprintf("#%d", issue.Number),
-			issueStateLabel(issue.issueRecord),
-			issueProgress(issue.CriteriaVerified, issue.CriteriaTotal, issue.CriteriaDraft),
-			issueLine(issue.Title),
-		}
-		numWidth, stateWidth, progressWidth = max(numWidth, len(row[0])), max(stateWidth, len(row[1])), max(progressWidth, len(row[2]))
-		rows = append(rows, row)
-	}
-	for _, row := range rows {
-		fmt.Fprintf(&out, "  %-*s  %-*s  %-*s  %s\n", numWidth, row[0], stateWidth, row[1], progressWidth, row[2], row[3])
-	}
-	return out.String()
-}
-
 func formatIssueCriterion(criterion issueCriterion) string {
 	var out strings.Builder
 	label := criterion.Kind
@@ -439,6 +423,7 @@ func formatIssueDetail(issue *issueDetail) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "#%d  %s\n", issue.Number, issueLine(issue.Title))
 	fmt.Fprintf(&out, "State: %s\n", issueStateLabel(issue.issueRecord))
+	out.WriteString(formatIssueSharing(issue.issueRecord))
 	if issue.GitHubIssueNumber > 0 {
 		fmt.Fprintf(&out, "GitHub: #%d", issue.GitHubIssueNumber)
 		if issue.GitHubIssueURL != "" {
@@ -622,58 +607,6 @@ plane (override with KAI_SERVER).`,
 	root.PersistentFlags().StringVar(&shared.repo, "repo", "", "Target repo as org/repo (default: this repo)")
 	root.PersistentFlags().BoolVar(&shared.json, "json", false, "Output the server's JSON")
 
-	// list
-	var listState string
-	var listLimit int
-	list := &cobra.Command{
-		Use:   "list",
-		Short: "List a repo's issues",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			switch listState {
-			case "open", "reported", "closed", "all":
-			default:
-				return fmt.Errorf("--state must be open, reported, closed or all, not %q", listState)
-			}
-			client, err := shared.client()
-			if err != nil {
-				return err
-			}
-			query := url.Values{"state": {listState}}
-			if listLimit > 0 {
-				query.Set("limit", strconv.Itoa(listLimit))
-			}
-			raw, err := client.call(http.MethodGet, client.path("")+"?"+query.Encode(), "application/json", nil)
-			if err != nil {
-				return err
-			}
-			if shared.json {
-				return shared.writeJSON(cmd, raw)
-			}
-			var resp struct {
-				Issues []issueSummary `json:"issues"`
-			}
-			if err := json.Unmarshal(raw, &resp); err != nil {
-				return fmt.Errorf("decoding issues: %w", err)
-			}
-			out := cmd.OutOrStdout()
-			which := listState + " "
-			if listState == "all" {
-				which = ""
-			}
-			if len(resp.Issues) == 0 {
-				fmt.Fprintf(out, "No %sissues in %s/%s.\n", which, client.org, client.repo)
-				return nil
-			}
-			fmt.Fprintf(out, "Issues in %s/%s (%s):\n\n", client.org, client.repo, listState)
-			fmt.Fprint(out, formatIssueList(resp.Issues))
-			fmt.Fprintf(out, "\n%d issue(s). View one:  kai issue show <number>\n", len(resp.Issues))
-			return nil
-		},
-	}
-	list.Flags().StringVar(&listState, "state", "open", "Which issues: open, reported, closed or all")
-	list.Flags().IntVar(&listLimit, "limit", 0, "Maximum issues to list (0 = the server's default)")
-
 	// show
 	show := &cobra.Command{
 		Use:   "show <number>",
@@ -718,6 +651,7 @@ printed with terminal control characters removed; --json does not change it.`,
 	var createTitle, createIntent, createReport, createReportFile string
 	var createCriteria []string
 	var createFromGitHub int
+	var createSharing issueSharingFlags
 	create := &cobra.Command{
 		Use:   "create --title <title>",
 		Short: "Open an issue",
@@ -725,10 +659,12 @@ printed with terminal control characters removed; --json does not change it.`,
 
 Each --criterion is 'kind[:target]=sentence'. The kind says what proves
 the sentence:
-  test    a named test passes on the change (target: the test's name)
   check   a named check passes on the change (target: the check's name)
   review  the review of the change confirms it
   human   a person says so (kai issue met / unmet)
+  test    a named test fails without the change and passes with it (target:
+          the test's name); nothing produces this evidence yet, so for now
+          use check
 A sentence with no kind is a review criterion.
 
 --report (or --report-file, - for standard input) carries the reporter's
@@ -737,7 +673,7 @@ instructions. --from-github mirrors a GitHub issue of this repo: its text
 becomes the report, and its title is used when --title is not given.`,
 		Example: `  kai issue create --title "Upstream timeouts hang the request" \
     --intent "A slow upstream must fail the request, not hold it open." \
-    --criterion 'test:TestUpstreamTimeout=A 504 is returned after 30s' \
+    --criterion 'check:integration=A 504 is returned after 30s' \
     --criterion 'review=The timeout is configurable'`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -758,6 +694,9 @@ becomes the report, and its title is used when --title is not given.`,
 					return err
 				}
 				criteria = append(criteria, criterion)
+			}
+			for _, criterion := range criteria {
+				warnIssueTestCriterion(cmd.ErrOrStderr(), criterion.Kind)
 			}
 			report := createReport
 			if createReportFile != "" {
@@ -786,14 +725,14 @@ becomes the report, and its title is used when --title is not given.`,
 			if createFromGitHub > 0 {
 				payload["github_issue_number"] = createFromGitHub
 			}
-			issue, err := shared.detail(cmd, http.MethodPost, "", payload)
-			if err != nil || issue == nil {
-				return err
+			createSharing.addTo(cmd, payload)
+			issue, err := shared.sharingDetail(cmd, http.MethodPost, "", payload)
+			if issue != nil {
+				out := cmd.OutOrStdout()
+				fmt.Fprintf(out, "#%d\n\n", issue.Number)
+				fmt.Fprint(out, formatIssueDetail(issue))
 			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "#%d\n\n", issue.Number)
-			fmt.Fprint(out, formatIssueDetail(issue))
-			return nil
+			return err
 		},
 	}
 	create.Flags().StringVar(&createTitle, "title", "", "The issue's title")
@@ -801,14 +740,25 @@ becomes the report, and its title is used when --title is not given.`,
 	create.Flags().StringArrayVar(&createCriteria, "criterion", nil, "An acceptance criterion as 'kind[:target]=sentence' (repeatable)")
 	create.Flags().StringVar(&createReport, "report", "", "The reporter's own account of the problem")
 	create.Flags().StringVar(&createReportFile, "report-file", "", "Read the report from a file (- for standard input)")
+	createSharing.register(create)
 	create.Flags().IntVar(&createFromGitHub, "from-github", 0, "Mirror this GitHub issue number")
 
 	// edit
 	var editTitle, editIntent string
+	var editSharing issueSharingFlags
+	var editAddLabels, editRemoveLabels []string
 	edit := &cobra.Command{
 		Use:   "edit <number>",
-		Short: "Change an issue's title or intent",
-		Args:  issueArgs(1),
+		Short: "Change an issue's title, intent, assignee, priority or labels",
+		Long: `Change an issue's title, intent, assignee, priority or labels.
+
+--assignee takes a member's GitHub login or username, me, or none. It names
+a person; an agent takes an issue with kai issue claim. Labels are added and
+removed one by one, so nobody's other labels are lost. A label has to exist
+in the repo already.`,
+		Example: `  kai issue edit 12 --assignee me --priority high
+  kai issue edit 12 --add-label bug --remove-label "needs design"`,
+		Args: issueArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
 			payload := map[string]any{}
@@ -821,14 +771,33 @@ becomes the report, and its title is used when --title is not given.`,
 			if cmd.Flags().Changed("intent") {
 				payload["intent"] = strings.TrimSpace(editIntent)
 			}
-			if len(payload) == 0 {
-				return errors.New("nothing to change: pass --title or --intent")
+			editSharing.addTo(cmd, payload)
+			if len(editAddLabels) > 0 {
+				payload["add_labels"] = editAddLabels
 			}
-			return shared.change(cmd, http.MethodPatch, issueSuffix(number), payload, "edited", "")
+			if len(editRemoveLabels) > 0 {
+				payload["remove_labels"] = editRemoveLabels
+			}
+			if len(payload) == 0 {
+				return errors.New("nothing to change: pass --title, --intent, --assignee, --priority, --add-label or --remove-label")
+			}
+			issue, err := shared.sharingDetail(cmd, http.MethodPatch, issueSuffix(number), payload)
+			// An older server saves a title or intent and ignores the rest.
+			_, titleSent := payload["title"]
+			_, intentSent := payload["intent"]
+			if issue != nil && (err == nil || titleSent || intentSent) {
+				out := cmd.OutOrStdout()
+				printIssueChange(out, issue, "edited", "")
+				fmt.Fprint(out, issueIndentLines(formatIssueSharing(issue.issueRecord), "  "))
+			}
+			return err
 		},
 	}
 	edit.Flags().StringVar(&editTitle, "title", "", "New title")
 	edit.Flags().StringVar(&editIntent, "intent", "", "New intent")
+	editSharing.register(edit)
+	edit.Flags().StringArrayVar(&editAddLabels, "add-label", nil, "Put a label on the issue (repeatable)")
+	edit.Flags().StringArrayVar(&editRemoveLabels, "remove-label", nil, "Take a label off the issue (repeatable)")
 
 	// accept, reopen (close is in issue_close.go)
 	accept := &cobra.Command{
@@ -905,7 +874,7 @@ the contract and changes no criterion.`,
 is test, check, review or human; test and check name what proves them.
 A sentence with no kind is a review criterion. With --draft the criterion
 is recorded but does not count until it is accepted.`,
-		Example: `  kai issue criteria add 12 'test:TestUpstreamTimeout=A 504 is returned after 30s'
+		Example: `  kai issue criteria add 12 'check:integration=A 504 is returned after 30s'
   kai issue criteria add 12 'human=Support confirms the customer is unblocked' --draft`,
 		Args: issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -915,6 +884,7 @@ is recorded but does not count until it is accepted.`,
 				return err
 			}
 			criterion.Draft = criteriaDraft
+			warnIssueTestCriterion(cmd.ErrOrStderr(), criterion.Kind)
 			issue, err := shared.detail(cmd, http.MethodPost, issueSuffix(number, "criteria"), criterion)
 			if err != nil || issue == nil {
 				return err
@@ -974,6 +944,7 @@ test or check, supply its --target. To clear a target, set --kind review or
 			if len(payload) == 0 {
 				return errors.New("nothing to change: pass --text, --kind or --target")
 			}
+			warnIssueTestCriterion(cmd.ErrOrStderr(), kind)
 			return shared.change(cmd, http.MethodPatch, issueSuffix(number, "criteria", args[1]), payload, "criterion "+args[1]+" edited", args[1])
 		},
 	}
@@ -1100,11 +1071,12 @@ the issue open; who waived it and why stay on the record.`,
 		},
 	}
 
-	root.AddCommand(list, show, create, edit, accept, newIssueCloseCmd(shared), reopen, comment, criteria,
+	root.AddCommand(newIssueListCmd(shared), show, create, edit, accept, newIssueCloseCmd(shared), reopen, comment, criteria,
 		waive, unwaive,
 		evidence("met", "met", "Record that a human criterion is met"),
 		evidence("unmet", "unmet", "Record that a human criterion is not met"),
-		link, unlink, brief)
+		link, unlink, brief,
+		newIssueClaimCmd(shared), newIssueHeartbeatCmd(shared), newIssueReleaseCmd(shared))
 	return root
 }
 
