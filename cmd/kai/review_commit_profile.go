@@ -382,7 +382,7 @@ func rcStageEffort(stage string) string {
 // rcReasoningMinTokens is the output limit a call gets when it asks for a
 // reasoning effort. Hidden reasoning counts against max_tokens, and the calls
 // with small limits were sized for a model that does not think: the fast
-// pass's draft (2000), intent (600) and the conclusion (2500). The proxy
+// pass's draft (2000) and intent (600). The proxy
 // floors GLM-family calls at 4096 on its own, but not Claude's. The first
 // smoke run with the draft on anthropic/claude-haiku-4-5 at effort low spent
 // all 2000 tokens and posted no quick pass.

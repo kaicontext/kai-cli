@@ -192,6 +192,23 @@ func TestReviewConclusionPreservesFullToolResults(t *testing.T) {
 	}
 }
 
+// 11422 tokens is the p99 final reply of a CI main review (rcConclusionMaxTokens).
+func TestReviewConclusionHasRoomForAWholeReview(t *testing.T) {
+	const reviewTokens = 11422
+	tr := []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: "source"}}}}
+	p := rcChallengeProvider{send: func(ctx context.Context, req provider.Request) (provider.Response, error) {
+		text, finish := rcTestReview(), message.FinishReasonEndTurn
+		if req.MaxTokens < reviewTokens {
+			text, _, _ = strings.Cut(text, rcReviewDataMarker)
+			finish = message.FinishReasonMaxTokens
+		}
+		return provider.Response{FinishReason: finish, Parts: []message.ContentPart{message.TextContent{Text: text}}}, nil
+	}}
+	if got, _ := rcConcludeFromTranscript(context.Background(), p, "test", tr); !rcUsableCoda(got) {
+		t.Fatalf("the conclusion was cut off before its coda: %q", got)
+	}
+}
+
 func TestReviewConclusionFailureDoesNotRetryWithMissingEvidence(t *testing.T) {
 	tr := make([]message.Message, 50)
 	for i := range tr {

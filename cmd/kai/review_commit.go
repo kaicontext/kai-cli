@@ -2289,6 +2289,11 @@ func rcConclusionPrompt(partialOn bool) string {
 		rcReviewDataMarker + " coda with INTENT_MATCH, MERGE_READY, SUMMARY, ISSUES and DECISIONS."
 }
 
+// rcConclusionMaxTokens fits a whole review: in the 14 days to 2026-12-24 the
+// last reply of a CI main review ran to 11.4k tokens at p99, on Sonnet and GLM.
+// At 2500, all 7 Sonnet conclusions in 60 days were cut off at the limit.
+const rcConclusionMaxTokens = 16000
+
 // rcConcludeWithModel is rcConcludeFromTranscript on exactly the model given,
 // for a finder whose transcript must be concluded by the model that wrote it
 // (the second finder, review_commit_ensemble.go). stage labels the call:
@@ -2320,7 +2325,7 @@ func rcConcludeWithModel(ctx context.Context, prov provider.Provider, stage, mod
 		return rcSend(rcCostStage(cctx, stage), prov, provider.Request{
 			Model:           model,
 			System:          rcReviewSystem,
-			MaxTokens:       rcTokensFor(2500, rcStageEffort(rcStageConclusion)),
+			MaxTokens:       rcConclusionMaxTokens,
 			Messages:        m,
 			ReasoningEffort: rcStageEffort(rcStageConclusion),
 		})
