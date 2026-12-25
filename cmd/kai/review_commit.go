@@ -2695,7 +2695,8 @@ func rcCommitMeta(ref string) (hash, subject, body string, err error) {
 }
 
 // raw is git's whole diff, so the new-host check still sees omitted and cut-off files.
-// size is both diffs' sizes for the run report; its RankBytes is left 0.
+// size is both diffs' sizes for the run report, and the changed files when the
+// diff was cut; its RankBytes is left 0.
 func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	var out []byte
 	var err error
@@ -2712,10 +2713,11 @@ func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string, size rcRunD
 
 func rcSplitCommitDiff(out string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	// Before the cut, so a lockfile cannot push code past maxBytes.
-	d := rcDropUnreviewable(out)
+	d, sections := rcRenderReviewDiff(out)
 	size = rcRunDiff{RawBytes: len(out), Bytes: len(d), FindersBytes: len(d)}
 	if len(d) > maxBytes {
 		size.FindersBytes = maxBytes
+		size.FindersFiles = rcFinderFiles(sections, maxBytes)
 		return d[:maxBytes] + "\n... (diff truncated)\n", out, size
 	}
 	return d, out, size
