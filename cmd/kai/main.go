@@ -285,9 +285,10 @@ var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Initialize Kai in the current directory",
 	Long: `Initialize Kai in the current directory: creates the semantic
-graph, optionally imports git history, installs hooks and the MCP
-server, signs you up for kaicontext.com, and pushes the first
-capture.
+graph, optionally imports git history, installs hooks, signs you up
+for kaicontext.com, and pushes the first capture.
+
+It does not register the MCP server; see ` + "`kai mcp serve --help`" + `.
 
 Bring Your Own Model:
   By default, the kai coding experience (kai code) uses kailab as the
