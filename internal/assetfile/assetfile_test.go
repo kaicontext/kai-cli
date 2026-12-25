@@ -156,6 +156,38 @@ func TestCheckRefusesAWrongChecksum(t *testing.T) {
 	}
 }
 
+// An icon's directory is refused for its layout alone, before any icon in it is
+// looked at: entries that name the same bytes cost nothing.
+func TestIconsShareNoBytes(t *testing.T) {
+	icon := samples(t)["a.png"]
+	file := func(count int, body string, place func(i int) (size, at int)) []byte {
+		directory := little(uint16(0), uint16(1), uint16(count))
+		for i := range count {
+			size, at := place(i)
+			directory += "\x10\x10\x00\x00" + little(uint16(1), uint16(32), uint32(size), uint32(6+16*count+at))
+		}
+		return []byte(directory + body)
+	}
+	many := func(count int) []byte {
+		return file(count, strings.Repeat(icon, count), func(i int) (int, int) { return len(icon), i * len(icon) })
+	}
+	for _, count := range []int{1, 2, maxIcons} {
+		if Check("a.ico", many(count)) != Image {
+			t.Errorf("%d icons, each its own bytes: refused", count)
+		}
+	}
+	for name, data := range map[string][]byte{
+		"two entries for one icon":   file(2, icon, func(int) (int, int) { return len(icon), 0 }),
+		"an entry inside another":    file(2, icon, func(i int) (int, int) { return len(icon) - 40*i, 40 * i }),
+		"one icon twice, one unused": file(2, icon+icon, func(int) (int, int) { return len(icon), 0 }),
+		"too many icons":             many(maxIcons + 1),
+	} {
+		if _, ok := iconParts(data); ok || Check("a.ico", data) != None {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 // Anything cut off, added or in the middle makes it another file.
 func TestCheckRefusesDamagedFiles(t *testing.T) {
 	const script = "\nalert(1)//\x00"
@@ -205,6 +237,8 @@ func TestCheckRefusesSpoofedFiles(t *testing.T) {
 		"a font without a head table":       {"a.ttf", sfnt(trueTypeFlavor, []fontTable{fontTables[0], fontTables[2]})},
 		"a font whose head is a script":     {"a.ttf", sfnt(trueTypeFlavor, []fontTable{fontTables[0], {"head", strings.Repeat("x();//", 9)}, fontTables[2]})},
 		"an MP4 with no movie":              {"a.mp4", box("ftyp", "isom\x00\x00\x02\x00") + box("mdat", "alert(1)")},
+		"an MP4 with no track":              {"a.mp4", box("ftyp", "isom\x00\x00\x02\x00") + box("moov", box("mvhd", strings.Repeat("\x00", 100))) + box("mdat", "x")},
+		"an MP4 with no movie header":       {"a.mp4", box("ftyp", "isom\x00\x00\x02\x00") + box("moov", box("trak", "")) + box("mdat", "x")},
 		"an MP4 with a box of its own":      {"a.mp4", good["a.mp4"] + box("code", "alert(1)")},
 		"an MP4 box to the end of the file": {"a.mp4", good["a.mp4"] + "\x00\x00\x00\x00mdatalert(1)"},
 		"an SVG":                            {"a.svg", `<svg onload="x()"/>`},

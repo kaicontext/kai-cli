@@ -419,7 +419,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	if diffSize.FindersFiles != nil {
 		finderFiles, identifyErr := rcFinderFilesOf(reviewCommitBase, ref, diffSize.FindersFiles, files)
 		if identifyErr != nil {
-			fmt.Fprintf(os.Stderr, "  the diff was cut and what was left out is unknown: %v\n", identifyErr)
+			fmt.Fprintf(os.Stderr, "  part of the diff was left out, and of which files is unknown: %v\n", identifyErr)
 		}
 		diffSize.FindersFiles = finderFiles
 	}
@@ -1539,6 +1539,12 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	if rcFinder2AfterMain {
 		deadline, _ := ctx.Deadline()
 		second = rcStartSeededFinder(ctx, publicationCtx, opts, prov, transcript, time.Until(deadline))
+	}
+	if !rcUsableCoda(raw) {
+		// The main finder wrote nothing to publish, so whatever is published
+		// instead (the second finder's review, the sweep's points) does not
+		// rest on what it viewed.
+		inc.Views = nil
 	}
 	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders)
 	specIssues, specBy := rcAwaitSpecialists(specialists)
@@ -2718,8 +2724,8 @@ func rcCommitMeta(ref string) (hash, subject, body string, err error) {
 }
 
 // raw is git's whole diff, so the new-host check still sees omitted and cut-off files.
-// size is both diffs' sizes for the run report, and the changed files when the
-// diff was cut; its RankBytes is left 0.
+// size is both diffs' sizes for the run report, and the changed files when any
+// of them was cut or shortened; its RankBytes is left 0.
 func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	var out []byte
 	var err error
@@ -2737,10 +2743,11 @@ func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string, size rcRunD
 func rcSplitCommitDiff(out string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	// Before the cut, so a lockfile cannot push code past maxBytes.
 	d, sections := rcRenderReviewDiff(out)
-	size = rcRunDiff{RawBytes: len(out), Bytes: len(d), FindersBytes: len(d)}
+	size = rcRunDiff{RawBytes: len(out), Bytes: len(d), FindersBytes: min(len(d), maxBytes)}
+	if len(d) > maxBytes || rcAnyReduced(sections) {
+		size.FindersFiles = rcFinderFiles(sections, size.FindersBytes)
+	}
 	if len(d) > maxBytes {
-		size.FindersBytes = maxBytes
-		size.FindersFiles = rcFinderFiles(sections, maxBytes)
 		return d[:maxBytes] + "\n... (diff truncated)\n", out, size
 	}
 	return d, out, size

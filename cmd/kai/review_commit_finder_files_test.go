@@ -188,8 +188,8 @@ func TestReviewBundleListsWhatTheMainFinderWasGiven(t *testing.T) {
 	}
 }
 
-// The list is only sent when something was cut.
-func TestFinderFilesOnlyWhenTheDiffWasCut(t *testing.T) {
+// The list is only sent when some file's diff was not there whole.
+func TestFinderFilesOnlyWhenSomethingWasLeftOut(t *testing.T) {
 	_, _, size := rcSplitCommitDiff(rcTestCodeDiff(3000), maxReviewCommitDiffBytes)
 	encoded, err := json.Marshal(size)
 	if err != nil {
@@ -207,6 +207,22 @@ func TestFinderFilesOnlyWhenTheDiffWasCut(t *testing.T) {
 	if !strings.Contains(string(encoded), `"finders_files":[]`) {
 		t.Errorf("want an empty list, got %s", encoded)
 	}
+}
+
+// A diff well under the limit still leaves out most of a lockfile, all of a
+// generated file, removed lines included, and any binary.
+func TestFinderFilesOfAShortenedDiff(t *testing.T) {
+	rcChangeRepo(t,
+		map[string]string{"a.go": "package a\n", "old.pb.go": "package a\n\nvar secret = 1\n", "yarn.lock": "x@^1:\n  version \"1.0.0\"\n  integrity sha512-a\n"},
+		map[string]string{"a.go": "package a\n\nvar b = 1\n", "old.pb.go": "package a\n", "yarn.lock": "x@^1:\n  version \"1.0.1\"\n  integrity sha512-b\n",
+			"doc.pdf": "%PDF-1.7\x00", "logo.png": rcTestPNG(t, 1)})
+	rcSameFinderFiles(t, rcCutFinderFiles(t, "", maxReviewCommitDiffBytes), []rcFinderFile{
+		{Path: "a.go", Status: rcFinderFull},
+		{Path: "doc.pdf", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
+		{Path: "logo.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: "image"},
+		{Path: "old.pb.go", Status: rcFinderOmitted, Reason: rcFinderCutGenerated},
+		{Path: "yarn.lock", Status: rcFinderPartial, Reason: rcFinderCutLockfile},
+	})
 }
 
 // A file whose last byte is the limit's is whole; one byte less and it is not.

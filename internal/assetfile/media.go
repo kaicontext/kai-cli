@@ -69,10 +69,11 @@ func validMP4(data []byte) bool {
 }
 
 func validMovie(body []byte) bool {
-	seen := map[string]bool{}
+	hasHeader, hasTrack := false, false
 	sound := mp4Boxes(body, func(kind string, inner []byte) bool {
-		seen[kind] = true
+		hasHeader = hasHeader || kind == "mvhd"
+		hasTrack = hasTrack || kind == "trak"
 		return kind != "mvhd" || len(inner) == 100 || len(inner) == 112
 	})
-	return sound && seen["mvhd"] && seen["trak"]
+	return sound && hasHeader && hasTrack
 }

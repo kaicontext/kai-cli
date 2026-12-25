@@ -7,7 +7,9 @@ package main
 // show none of it. A file counts as opened only when a view printed lines of
 // it and those lines are the reviewed commit's.
 //
-// It does not say how much was read: one real line is enough.
+// It does not say how much was read: one real line is enough. So this is a
+// record of what the reviewer looked at, and never of what it covered
+// (review_commit_finder_files.go).
 
 import (
 	"encoding/json"

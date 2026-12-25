@@ -3,9 +3,11 @@
 //
 // It walks a format's own framing from the first byte to the last: chunk
 // lengths and checksums, segment markers, box sizes, table offsets. Nothing is
-// decompressed or decoded, so the cost is one pass over the bytes. A file with
-// anything before, after or between its parts is not one, and neither is a
-// file in a format this package doesn't know. The answer errs towards no.
+// decoded, and only a font's 54-byte header is decompressed. No byte is checked
+// for more than one part of a file, so the cost is a pass or two over it,
+// whatever its tables claim. A file with anything before, after or between its
+// parts is not one, and neither is a file in a format this package doesn't
+// know. The answer errs towards no.
 //
 // It says the container is sound. It does not say what the pixels, samples or
 // metadata inside it hold.

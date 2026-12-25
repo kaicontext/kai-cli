@@ -261,30 +261,49 @@ func validWebPFrame(body []byte) bool {
 	return hasImage && at == len(body)
 }
 
-// validICO needs every icon in the directory to be a PNG or a bitmap, and the
-// icons to fill the file with nothing between them.
+// maxIcons is more sizes than an icon file has in practice.
+const maxIcons = 64
+
+// validICO needs every icon in the directory to be a PNG or a bitmap. The
+// directory is checked first: its icons share no bytes, so checking each one
+// reads the file once at most, however many there are.
 func validICO(data []byte) bool {
-	if len(data) < 22 || le16(data, 0) != 0 || le16(data, 2) != 1 || le16(data, 4) == 0 {
+	parts, ok := iconParts(data)
+	if !ok {
 		return false
+	}
+	for _, part := range parts {
+		icon := data[part.start:part.end]
+		if !validPNG(icon) && !validIconBitmap(icon) {
+			return false
+		}
+	}
+	return true
+}
+
+// iconParts is where each icon of the directory is, false unless they fill the
+// file with nothing between them and no two are the same bytes.
+func iconParts(data []byte) ([]span, bool) {
+	if len(data) < 22 || le16(data, 0) != 0 || le16(data, 2) != 1 || le16(data, 4) == 0 {
+		return nil, false
 	}
 	count := le16(data, 4)
-	if 6+16*count > len(data) {
-		return false
+	if count > maxIcons || 6+16*count > len(data) {
+		return nil, false
 	}
 	parts := make([]span, 0, count)
+	total := 0
 	for i := range count {
 		entry := data[6+16*i:]
 		size, at := le32(entry, 8), le32(entry, 12)
 		if size < 40 || at > len(data) || size > len(data)-at {
-			return false
+			return nil, false
 		}
-		icon := data[at : at+size]
-		if !validPNG(icon) && !validIconBitmap(icon) {
-			return false
-		}
+		total += size
 		parts = append(parts, span{at, at + size})
 	}
-	return fills(parts, data, 6+16*count, 1)
+	// fills allows two parts to be the same bytes; the total does not.
+	return parts, total == len(data)-6-16*count && fills(parts, data, 6+16*count, 1)
 }
 
 // validIconBitmap is a 40-byte bitmap header with exactly the pixels it

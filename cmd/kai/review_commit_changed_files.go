@@ -125,10 +125,10 @@ func rcNumstatRespells(path string) bool {
 	})
 }
 
-// rcFinderFilesOf completes the list rcSplitCommitDiff made for a cut diff:
-// identities, and which files are verified assets. A list that does not match
-// git's changed files comes back empty, which says the diff was cut and
-// nothing more, with the reason as the error.
+// rcFinderFilesOf completes the list rcSplitCommitDiff made: identities, and
+// which files are verified assets. A list that does not match git's changed
+// files comes back empty, which says something was left out and nothing more,
+// with the reason as the error.
 func rcFinderFilesOf(base, ref string, files []rcFinderFile, listed []finding.DiffFile) ([]rcFinderFile, error) {
 	changed, err := rcChangedFiles(base, ref)
 	if err != nil {

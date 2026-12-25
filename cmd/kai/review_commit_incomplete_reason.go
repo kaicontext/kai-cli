@@ -135,7 +135,6 @@ func rcRunFailure(model string, res *agent.Result, err error, elapsed time.Durat
 		inc.FinishReason = string(res.FinishReason)
 		inc.Turns = rcTurns(res.Transcript)
 		inc.FilesRead = rcFilesRead(res.Transcript, root)
-		inc.Views = rcViews(res.Transcript)
 	}
 	return inc
 }

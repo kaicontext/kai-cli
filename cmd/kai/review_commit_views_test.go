@@ -140,19 +140,30 @@ const rcCleanReview = "Add takes its arguments in order now.\n\n" + rcReviewData
 type rcViewBundle struct {
 	Run      rcRunReport `json:"run"`
 	Coverage rcCoverage  `json:"coverage"`
+	// Incomplete is a review that published no verdict.
+	Incomplete bool `json:"incomplete"`
 }
 
 // rcReviewRefusedViews runs the whole command on rcRefusedViewFixture.
 func rcReviewRefusedViews(t *testing.T, scenario rcFakeScenario) rcViewBundle {
 	t.Helper()
-	scenario.MainCalls, scenario.MainAnswer, scenario.Sweep = rcRefusedViewCalls, rcCleanReview, "none"
+	scenario.MainCalls, scenario.MainAnswer = rcRefusedViewCalls, rcCleanReview
+	return rcReviewViews(t, rcRefusedViewFixture(t), scenario, "z-ai/glm-5.2", nil, "")
+}
+
+// rcReviewViews runs the whole command on the repository at root.
+func rcReviewViews(t *testing.T, root string, scenario rcFakeScenario, model string, stages map[string]string, partialMode string) rcViewBundle {
+	t.Helper()
+	scenario.Sweep = "none"
 	fake := newRcFakeModelServer(t, scenario)
-	fake.root = rcRefusedViewFixture(t)
+	fake.root = root
+	t.Chdir(root)
 	t.Setenv("KAI_NO_AUTOSYNC", "1")
 	if err := runCapture(nil, nil); err != nil {
 		t.Fatalf("capture: %v", err)
 	}
-	rcFakeReviewEnv(t, fake, "z-ai/glm-5.2", nil)
+	rcFakeReviewEnv(t, fake, model, stages)
+	t.Setenv("KAI_REVIEW_PARTIAL", partialMode)
 	out, err := rcFakeRunReview(t)
 	if err != nil {
 		t.Fatalf("review: %v", err)
@@ -168,8 +179,8 @@ func rcReviewRefusedViews(t *testing.T, scenario rcFakeScenario) rcViewBundle {
 // often it was named.
 func TestReviewDoesNotCountARefusedView(t *testing.T) {
 	bundle := rcReviewRefusedViews(t, rcFakeScenario{})
-	if !strings.Contains(strings.Join(bundle.Coverage.FilesRead, " "), "calc/total.go") {
-		t.Fatalf("filesRead = %q: the reviewer never asked for the file, so this test proves nothing", bundle.Coverage.FilesRead)
+	if got := strings.Join(bundle.Coverage.FilesRead, " "); got != "calc/total.go data/b.go" || bundle.Coverage.Turns < len(rcRefusedViewCalls)+1 {
+		t.Fatalf("filesRead = %q in %d turns: the reviewer did not make every call, so this test proves nothing", got, bundle.Coverage.Turns)
 	}
 	rcSameFinderFiles(t, bundle.Run.Diff.FindersFiles, []rcFinderFile{
 		{Path: "art/fake.gif", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
@@ -179,6 +190,67 @@ func TestReviewDoesNotCountARefusedView(t *testing.T) {
 		{Path: "data/a.go", Status: rcFinderFull},
 		{Path: "data/b.go", Status: rcFinderPartial, Reason: rcFinderCutSize, Opened: true},
 	})
+}
+
+// rcShortenedFixture is a small change, far under the byte limit, that the
+// finder still does not get whole: a lockfile is summarised, a generated file
+// that loses a line is only named, and so is a picture.
+func rcShortenedFixture(t *testing.T) string {
+	t.Helper()
+	lock := func(version string) string {
+		return "{\n  \"packages\": {\n    \"node_modules/x\": {\n      \"version\": \"" + version + "\",\n      \"hasInstallScript\": true\n    }\n  }\n}\n"
+	}
+	return rcChangeRepo(t,
+		map[string]string{rcFakeBugFile: "package calc\n\nfunc Add(a, b int) int { return b + a }\n", "api/api.pb.go": "package api\n\nvar checked = true\n", "web/package-lock.json": lock("1.0.0")},
+		map[string]string{rcFakeBugFile: "package calc\n\nfunc Add(a, b int) int { return a + b }\n", "api/api.pb.go": "package api\n", "web/package-lock.json": lock("1.0.1"),
+			"art/logo.png": rcTestPNG(t, 1)})
+}
+
+// rcShortenedCalls views both shortened files from the first line to the last.
+var rcShortenedCalls = []rcFakeToolCall{
+	{Name: "kai_view", Args: `{"file_path":"api/api.pb.go"}`},
+	{Name: "kai_view", Args: `{"file_path":"web/package-lock.json"}`},
+}
+
+// Viewing a whole file is still not its diff: the generated file's view has
+// nothing of the line it lost. The list says so, and the diff was not cut.
+func TestReviewListsWhatAnUncutDiffShortened(t *testing.T) {
+	scenario := rcFakeScenario{MainCalls: rcShortenedCalls, MainAnswer: rcCleanReview}
+	size := rcReviewViews(t, rcShortenedFixture(t), scenario, "z-ai/glm-5.2", nil, "").Run.Diff
+	if size.FindersBytes != size.Bytes || size.Bytes >= maxReviewCommitDiffBytes {
+		t.Fatalf("run diff = %+v, want one that was not cut", size)
+	}
+	rcSameFinderFiles(t, size.FindersFiles, []rcFinderFile{
+		{Path: "api/api.pb.go", Status: rcFinderOmitted, Reason: rcFinderCutGenerated, Opened: true},
+		{Path: "art/logo.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: "image"},
+		{Path: rcFakeBugFile, Status: rcFinderFull},
+		{Path: "web/package-lock.json", Status: rcFinderPartial, Reason: rcFinderCutLockfile, Opened: true},
+	})
+}
+
+// When the main finder writes nothing and the second finder's review is
+// published in its place, what the main one viewed is not behind it.
+func TestReviewDropsTheMainFindersViewsWhenAnotherStandsIn(t *testing.T) {
+	stages := rcTestSets[2].stages
+	for _, tc := range []struct {
+		name, partialMode, main string
+		want                    bool
+	}{
+		{"main wrote it", rcPartialRecord, "review", true},
+		{"second stands in", rcPartialRecord, "prose", false},
+		{"second stands in, partial reviews off", rcPartialOff, "prose", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := rcReviewViews(t, rcFinderFixture(t), rcFakeScenario{Main: "review", Conclusion: "empty",
+				AgentFor: map[string]string{stages[rcStageMain]: tc.main}}, stages[rcStageMain], stages, tc.partialMode)
+			if !strings.Contains(strings.Join(bundle.Coverage.FilesRead, " "), "calc/total.go") || bundle.Incomplete {
+				t.Fatalf("filesRead = %q, incomplete = %v: this is not the review the test is about", bundle.Coverage.FilesRead, bundle.Incomplete)
+			}
+			if file := rcByPath(bundle.Run.Diff.FindersFiles)["calc/total.go"]; file.Opened != tc.want {
+				t.Errorf("calc/total.go: opened = %v, want %v", file.Opened, tc.want)
+			}
+		})
+	}
 }
 
 // What only the coverage gate's second pass viewed counts when the published

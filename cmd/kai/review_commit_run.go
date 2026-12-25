@@ -168,10 +168,11 @@ type rcRunDiff struct {
 	// intent got, at most maxReviewCommitDiffBytes.
 	FindersBytes int `json:"finders_bytes"`
 	// FindersFiles is every changed file and how much of its diff was in
-	// those bytes, set only when the diff was cut: uncut, the main finder got
-	// all of Bytes. Empty rather than nil when the diff was cut and its files
-	// could not be told apart, or do not match git's changed files, so a
-	// reader can tell that from a kai-cli that does not send the list.
+	// those bytes, set only when any of them is not there whole: cut, or
+	// shortened to a summary or a note. Empty rather than nil when that is so
+	// and the files could not be told apart, or do not match git's changed
+	// files, so a reader can tell that from a kai-cli that does not send the
+	// list.
 	FindersFiles []rcFinderFile `json:"finders_files,omitzero"`
 	// RankBytes is what the selection got, at most rcRankMaxDiffBytes; 0,
 	// and left out, when the selection sent nothing.

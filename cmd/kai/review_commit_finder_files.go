@@ -3,12 +3,18 @@ package main
 // review_commit_finder_files.go — which changed files' diffs the main finder
 // was given whole.
 //
-// The finder's diff is cut at a byte limit, so rcRunDiff's sizes can say that
+// The finder's diff is cut at a byte limit, and lockfiles, generated and binary
+// files are shortened in it whatever its size. rcRunDiff's sizes can say that
 // something was lost but not what. This lists every changed file with how much
 // of its own diff was in the prompt. It comes from the sections the prompt was
 // built from, so a file is "full" only when its last byte was really there.
+//
+// "full" is the only proof that a file was covered. Opened is not: it says the
+// reviewer saw some of the file. Even a view of the whole file would not show
+// the lines the change removes, so no amount of opening makes a file covered.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -45,7 +51,9 @@ type rcFinderFile struct {
 	// open in the checkout, so a tool call naming it read nothing.
 	Deleted bool `json:"deleted,omitempty"`
 	// Opened is set when a view of this exact file showed the reviewer some of
-	// its lines (review_commit_views.go). It may have been only a part.
+	// its lines (review_commit_views.go). It may have been one line, and never
+	// a removed one: it says what the reviewer looked at, and is no proof that
+	// the change to the file was covered.
 	Opened bool `json:"opened,omitempty"`
 	// Asset is image, font or media for a file whose whole content was found to
 	// be one (review_commit_assets.go), so it has no code to review.
@@ -61,6 +69,12 @@ type rcDiffSection struct {
 	Reduced string
 	// Start and End are its byte offsets in the rendered diff.
 	Start, End int
+}
+
+// rcAnyReduced reports whether any file is not in the rendered diff as its own
+// whole diff.
+func rcAnyReduced(sections []rcDiffSection) bool {
+	return slices.ContainsFunc(sections, func(section rcDiffSection) bool { return section.Reduced != "" })
 }
 
 // rcFinderFiles says how much of each section is in the first sentBytes of the
