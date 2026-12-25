@@ -500,6 +500,12 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		if err := rcLocalConfirm(!fast, est, capUSD, models); err != nil {
 			return err
 		}
+		// Only the deep review runs an agent with tools.
+		if !fast {
+			if err := rcLocalDropBrowserTools(); err != nil {
+				return err
+			}
+		}
 		prov, model, provKind = meter, lb.deep, lb.kind
 		rcLocalRun = &rcLocalState{backend: lb, meter: meter, models: models, base: reviewCommitBase, workingTree: localWorkingTree}
 		defer rcLocalRun.printSpend()
