@@ -37,11 +37,19 @@ func rcMergeFixture(t *testing.T) string {
 	gitIn(t, dir, "checkout", "-q", "main")
 	write("calc/calc.go", "package calc\n\nfunc Add(x, y int) int { return x + y }\n")
 	gitCommitFixture(t, dir, "Rename")
-	if out, err := exec.Command("git", "-C", dir, "merge", "-q", "side").CombinedOutput(); err == nil {
-		t.Fatalf("the merge did not conflict: %s", out)
+	// gitIn fails the test on a conflict, so this one runs on its own. git
+	// also refuses to start a merge, with no identity for one, and that must
+	// not pass for a conflict.
+	merge := exec.Command("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "side")
+	out, mergeErr := merge.CombinedOutput()
+	if conflicted := gitIn(t, dir, "diff", "--name-only", "--diff-filter=U"); conflicted != "calc/calc.go" {
+		t.Fatalf("conflicted files = %q, want calc/calc.go; git merge: %v\n%s", conflicted, mergeErr, out)
 	}
 	write("calc/calc.go", "package calc\n\nfunc Add(x, y int) int { return y + x }\n")
 	gitCommitFixture(t, dir, "Merge side")
+	if parents := strings.Fields(gitIn(t, dir, "show", "-s", "--format=%P", "HEAD")); len(parents) != 2 {
+		t.Fatalf("HEAD has %d parents, want a merge of 2", len(parents))
+	}
 
 	t.Chdir(dir)
 	t.Setenv("KAI_NO_AUTOSYNC", "1")
