@@ -31,7 +31,7 @@ func TestSlowIssueJudgeDoesNotBlockTheReview(t *testing.T) {
 		}}}
 		const wait = 90 * time.Second
 
-		collect := rcStartIssueCriteria(context.Background(), linked, "diff", ask, io.Discard)
+		collect := rcStartIssueCriteria(context.Background(), linked, rcSeenChange("diff"), ask, io.Discard)
 		started := time.Now()
 		report := collect(wait)
 
