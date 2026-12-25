@@ -13,13 +13,16 @@ import (
 // Which parent to compare with is the caller's choice, and it decides how much
 // is reviewed, so it is asked for rather than guessed.
 //
+// The error is one line, which is how an MCP caller gets it once, and the base
+// in it is in double quotes: ^ is an escape in cmd and a pattern in some zsh
+// setups, and both leave it alone inside them.
+//
 // A ref git can't read is not reported here: rcCommitMeta does that.
 func rcCheckMergeBase(ref, base string) error {
 	if strings.TrimSpace(base) != "" || !rcIsMergeCommit(ref) {
 		return nil
 	}
 	short := rcShort(rcRevParse(ref + "^{commit}"))
-	return fmt.Errorf("%s is a merge commit, and git shows a merge on its own with most of its files left out. "+
-		"Pass --base to say what to compare it with. For everything it brought into its first parent:\n"+
-		"  --base %s^1", short, short)
+	return fmt.Errorf("%s is a merge commit, and git shows a merge on its own with most of its files left out; "+
+		"to review everything it brought into its first parent, pass --base \"%s^1\"", short, short)
 }

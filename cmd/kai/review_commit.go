@@ -252,6 +252,9 @@ var reviewCommitCmd = &cobra.Command{
 		"finding.Finding (verdict + intent + risks + diff), the same JSON the findings inbox stores, with the prose\n" +
 		"review on stderr.\n\n" +
 		"This is what the CI review workflow runs.\n\n" +
+		"--base reviews everything between a base and the commit, which is what a pull request is. A merge\n" +
+		"commit needs one: git shows a merge on its own with most of its files left out, so it is refused.\n" +
+		"--base \"<merge>^1\" reviews everything the merge brought into its first parent.\n\n" +
 		"DEFAULT: the fast pass — one model call over the diff, no agent loop, no graph, no `kai capture`\n" +
 		"required, an answer in seconds rather than minutes. It reads no callers, so it clears nothing:\n" +
 		"MERGE_READY is capped at 4 and it never reports an all-clear.\n\n" +

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,6 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kaicontext/kai-engine/kaipath"
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 // rcMergeFixture makes a captured repository whose HEAD merges a branch of
@@ -79,6 +84,17 @@ func rcSetReviewFlags(t *testing.T, base string, deep, local, estimate bool) {
 	reviewCommitBase, reviewCommitDeep, reviewCommitLocal, reviewCommitEstimate, reviewCommitFormat = base, deep, local, estimate, "json"
 }
 
+// rcSuggestedBase is the base a refusal tells the reader to pass.
+func rcSuggestedBase(t *testing.T, refusal string) string {
+	t.Helper()
+	_, after, _ := strings.Cut(refusal, `--base "`)
+	base, _, found := strings.Cut(after, `"`)
+	if !found {
+		t.Fatalf("no quoted base in %q", refusal)
+	}
+	return base
+}
+
 // A merge named without a base is refused, whatever kind of review it is,
 // before any model is called.
 func TestReviewOfAMergeNeedsABase(t *testing.T) {
@@ -102,7 +118,7 @@ func TestReviewOfAMergeNeedsABase(t *testing.T) {
 			reviewCommitCmd.SetOut(&stdout)
 
 			err := runReviewCommit(reviewCommitCmd, []string{"HEAD"})
-			want := "--base " + rcShort(gitIn(t, fake.root, "rev-parse", "HEAD")) + "^1"
+			want := `--base "` + rcShort(gitIn(t, fake.root, "rev-parse", "HEAD")) + `^1"`
 			if err == nil || !strings.Contains(err.Error(), "is a merge commit") || !strings.Contains(err.Error(), want) {
 				t.Errorf("err = %v, want a refusal that suggests %q", err, want)
 			}
@@ -127,7 +143,7 @@ func TestReviewOfAMergeWithTheSuggestedBase(t *testing.T) {
 	if refusal == nil {
 		t.Fatal("the merge was not refused without a base")
 	}
-	_, suggested, _ := strings.Cut(refusal.Error(), "  --base ")
+	suggested := rcSuggestedBase(t, refusal.Error())
 	alone, _, _ := rcCommitDiff("", "HEAD", maxReviewCommitDiffBytes)
 	if strings.Contains(alone, "Double") {
 		t.Fatalf("git shows the whole merge without a base, so this test proves nothing:\n%s", alone)
@@ -205,6 +221,101 @@ func TestCheckMergeBase(t *testing.T) {
 	} {
 		if err := rcCheckMergeBase(tc.ref, tc.base); (err != nil) != tc.refused {
 			t.Errorf("%s: %v, want refused %v", tc.name, err, tc.refused)
+		}
+	}
+}
+
+// rcMergeChildEnv holds the arguments a child process runs kai with.
+const rcMergeChildEnv = "KAI_TEST_MERGE_REVIEW_ARGS"
+
+// An assistant that names a merge gets the refusal once, on one line, from the
+// real command; the base it suggests then works as the tool's base argument.
+// No key is set and nothing is confirmed, so no model can be called.
+func TestMCPReviewOfAMergeCommit(t *testing.T) {
+	if joined := os.Getenv(rcMergeChildEnv); joined != "" {
+		os.Args = append([]string{"kai"}, strings.Split(joined, "\n")...)
+		main()
+		return
+	}
+	dir := rcMergeFixture(t)
+	for _, backend := range rcLocalBackends {
+		t.Setenv(backend.keyEnv, "")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// Checked just now, so the child doesn't ask GitHub for a newer release.
+	checked, err := json.Marshal(updateCheck{CheckedAt: time.Now().Format(time.RFC3339)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile := kaipath.UserPath(home, "update-check.json")
+	if err := os.MkdirAll(filepath.Dir(checkFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(checkFile, checked, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAI_TELEMETRY", "0")
+	t.Setenv("KAI_NO_UPDATE_NOTICE", "1")
+	asKai := func(ctx context.Context, flags []string) (string, string, error) {
+		args := append([]string{"review-commit", "--local", "--format", "json"}, flags...)
+		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMCPReviewOfAMergeCommit$")
+		child.Dir = dir
+		child.Env = append(os.Environ(), rcMergeChildEnv+"="+strings.Join(args, "\n"))
+		var stdout, stderr bytes.Buffer
+		child.Stdout, child.Stderr = &stdout, &stderr
+		err := child.Run()
+		return strings.TrimSuffix(stdout.String(), "PASS\n"), stderr.String(), err // PASS is the test binary's own
+	}
+	review := func(args map[string]any) (string, bool) {
+		result, err := mcpReviewHandler(asKai)(context.Background(), mcpCall(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, ok := result.Content[0].(mcp.TextContent)
+		if !ok {
+			t.Fatalf("content = %+v", result.Content)
+		}
+		return text.Text, result.IsError
+	}
+
+	merge := gitIn(t, dir, "rev-parse", "HEAD")
+	var suggested string
+	for _, depth := range []string{"fast", "deep"} {
+		text, isErr := review(map[string]any{"commit": merge, "depth": depth})
+		if !isErr || strings.Count(text, "is a merge commit") != 1 || strings.Count(text, "\n") != 1 {
+			t.Errorf("%s: isErr=%v, want what happened and one line that says why:\n%s", depth, isErr, text)
+		}
+		suggested = rcSuggestedBase(t, text)
+	}
+	if text, isErr := review(map[string]any{"commit": merge, "depth": "deep", "base": suggested}); isErr || !strings.Contains(text, "3 file(s)") || !strings.Contains(text, "Nothing has been run") {
+		t.Errorf("with base %s: isErr=%v, want an estimate for 3 files:\n%s", suggested, isErr, text)
+	}
+	if text, isErr := review(map[string]any{"commit": merge + "^1", "depth": "deep"}); isErr || !strings.Contains(text, "1 file(s)") {
+		t.Errorf("ordinary commit: isErr=%v, want an estimate for 1 file:\n%s", isErr, text)
+	}
+}
+
+// An assistant reads the rule before it calls, and a person in the help.
+func TestMergeBaseIsDocumented(t *testing.T) {
+	schema, err := json.Marshal(mcpReviewTool().InputSchema.Properties)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var arguments map[string]struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(schema, &arguments); err != nil {
+		t.Fatal(err)
+	}
+	for where, text := range map[string]string{
+		"the tool's commit": arguments["commit"].Description,
+		"the tool's base":   arguments["base"].Description,
+		"the command":       reviewCommitCmd.Long,
+		"--base":            reviewCommitCmd.Flags().Lookup("base").Usage,
+	} {
+		if !strings.Contains(text, "merge") {
+			t.Errorf("%s doesn't say what a merge needs: %q", where, text)
 		}
 	}
 }
