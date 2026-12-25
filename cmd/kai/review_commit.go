@@ -272,7 +272,7 @@ var reviewCommitCmd = &cobra.Command{
 
 func init() {
 	reviewCommitCmd.Flags().StringVar(&reviewCommitFormat, "format", "text", "output format: text|json")
-	reviewCommitCmd.Flags().StringVar(&reviewCommitBase, "base", "", "review the aggregate diff of <base>...<commit> (PR range) instead of a single commit")
+	reviewCommitCmd.Flags().StringVar(&reviewCommitBase, "base", "", "review the aggregate diff of <base>...<commit> (PR range) instead of a single commit; required when <commit> is a merge")
 	reviewCommitCmd.Flags().StringVar(&reviewCommitBranch, "branch", "", "branch name to record on the finding (default: GITHUB_HEAD_REF / GITHUB_REF_NAME / the checked-out branch)")
 	// --fast is the default, so the flag is only ever redundant. An explicit
 	// --fast now refuses unless KAI_REVIEW_QUICK_PASS=1 (the CI quick pass is
@@ -305,6 +305,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	cwd, _ := os.Getwd()
 	if !reviewCommitLocal && (reviewCommitMaxCost != 0 || reviewCommitYes || reviewCommitEstimate || reviewCommitLocalProvider != "") {
 		return fmt.Errorf("--max-cost, --yes, --estimate and --local-provider belong to a local review; add --local")
+	}
+	if len(args) == 1 { // a local review that names no commit picks its own base
+		if err := rcCheckMergeBase(args[0], reviewCommitBase); err != nil {
+			return err
+		}
 	}
 	var ref string
 	localWorkingTree := false
