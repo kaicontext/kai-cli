@@ -131,9 +131,9 @@ func TestClassify_NeverLeaksRawIntoHeadline(t *testing.T) {
 		}
 	}
 	// LogContext, however, MUST contain the raw text — that's
-	// what gets logged + reported to telemetry for triage.
+	// what gets logged locally for triage.
 	if !strings.Contains(ue.LogContext, "wild raw error") {
-		t.Errorf("LogContext should preserve raw error for telemetry; got %q", ue.LogContext)
+		t.Errorf("LogContext should preserve raw error for the local log; got %q", ue.LogContext)
 	}
 }
 

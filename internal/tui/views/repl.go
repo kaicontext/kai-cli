@@ -2097,9 +2097,9 @@ func (r REPL) Update(msg tea.Msg) (next REPL, cmd tea.Cmd) {
 			// raw upstream/internal error text into a friendly
 			// UserError with a clean headline, optional detail,
 			// and concrete next-step action. The raw form is
-			// logged to .kai/errors.log AND reported to PostHog
-			// telemetry (when enabled) so the kai team sees what
-			// breaks without users having to file issues.
+			// logged to .kai/errors.log. Only its category goes to
+			// PostHog telemetry (when enabled), so the kai team sees
+			// what breaks without users having to file issues.
 			//
 			// Hardcoding "planner: <err.Error()>" here was the
 			// pattern that leaked the May-5 "object store is
