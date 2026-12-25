@@ -183,8 +183,8 @@ func mcpReviewTool() mcp.Tool {
 			"first deep call returns only an estimate: show it to the user, and call again with confirmed_cost_usd set "+
 			"to that estimate once they agree."),
 		mcp.WithString("depth", mcp.Description("\"fast\" (default) or \"deep\"."), mcp.Enum("fast", "deep")),
-		mcp.WithString("base", mcp.Description("Branch or commit to compare against. Default: the remote default branch (origin/main).")),
-		mcp.WithString("commit", mcp.Description("Review this commit instead of the working tree.")),
+		mcp.WithString("base", mcp.Description("Branch or commit to compare against. Default: the remote default branch (origin/main), or, when commit is set, nothing: that commit is reviewed on its own. Required when commit is a merge.")),
+		mcp.WithString("commit", mcp.Description("Review this commit instead of the working tree. A merge commit is refused without base; set base to <commit>^1 to review everything the merge brought into its first parent.")),
 		mcp.WithString("provider", mcp.Description("Whose key to run on when the user has more than one set: \"anthropic\", \"openrouter\" or \"openai\". Default: the first of those whose key is set."), mcp.Enum("anthropic", "openrouter", "openai")),
 		mcp.WithNumber("max_cost_usd", mcp.Description("Stop the review once it has spent this many US dollars. Default 0.50 fast, 5.00 deep.")),
 		mcp.WithNumber("confirmed_cost_usd", mcp.Description("For depth \"deep\" only: the estimate the user agreed to, from the previous kai_review call.")),
