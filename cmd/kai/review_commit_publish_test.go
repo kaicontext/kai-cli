@@ -459,3 +459,134 @@ func TestReplayGateOnlyMakesNoProviderCall(t *testing.T) {
 		}
 	}
 }
+
+// Finders that state one defect are merged into one bullet before the check,
+// so the defect has one vote and several proposers. With the switch on, two
+// distinct finders pass the gate; off, the gate decides on votes as before.
+func TestPublishGateProposersCorroborate(t *testing.T) {
+	fixture := func() *rcChallengeResult {
+		return &rcChallengeResult{match: finding.MatchPartial, proposed: finding.ReadinessSmallFixes, Allegations: []rcAllegationResult{
+			{ID: 1, Issue: "a.go:11 — raised twice", Status: rcStatusSupported},
+			{ID: 2, Issue: "a.go:11 — the same", Status: rcStatusRefuted, Reason: "Duplicate of issue 1", DuplicateOf: 1},
+			{ID: 3, Issue: "a.go:12 — one bullet, two finders", Status: rcStatusSupported, Proposers: []string{rcFinderMain, rcFinderSecond}},
+			{ID: 4, Issue: "a.go:10 — one bullet, one finder", Status: rcStatusSupported, Proposers: []string{rcFinderMain}},
+			{ID: 5, Issue: "a.go:40 — two finders, far from the change", Status: rcStatusSupported, Proposers: []string{rcFinderMain, rcFinderSecond}},
+		}}
+	}
+	run := func(env string, corroborate bool) map[int]string {
+		t.Setenv("KAI_REVIEW_GATE_PROPOSERS", env)
+		res := fixture()
+		rcPublishGate(res, gateRepo(), corroborate)
+		status := map[int]string{}
+		for _, a := range res.Allegations {
+			status[a.ID] = a.Status
+		}
+		return status
+	}
+	for _, env := range []string{"", "0"} {
+		if s := run(env, true); s[1] != rcStatusSupported || s[3] != rcStatusRefuted || s[4] != rcStatusRefuted {
+			t.Errorf("switch %q: %v, want only the two-vote finding published", env, s)
+		}
+	}
+	s := run("1", true)
+	if s[1] != rcStatusSupported {
+		t.Error("switch on withheld a two-vote finding with no proposers recorded")
+	}
+	if s[3] != rcStatusSupported {
+		t.Error("switch on withheld a one-vote finding two finders raised")
+	}
+	if s[4] != rcStatusRefuted {
+		t.Error("switch on published a finding one finder raised once")
+	}
+	if s[5] != rcStatusRefuted {
+		t.Error("two finders got a finding far from the change published")
+	}
+}
+
+// The refill takes the cap's cuts in the selection's order, which the record
+// now saves as rankPos.
+func TestRankPosIsSaved(t *testing.T) {
+	res := &rcChallengeResult{Allegations: []rcAllegationResult{
+		{ID: 1, Issue: "a.go:10 — a", Status: rcStatusSupported},
+		{ID: 2, Issue: "a.go:11 — b", Status: rcStatusSupported},
+		{ID: 3, Issue: "a.go:12 — c", Status: rcStatusSupported},
+	}}
+	rcMarkRank(res, rcRankAnswer{Publish: []int{2, 3}, Minor: []int{1}}, 1)
+	raw, err := json.Marshal(res.Allegations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []struct {
+		ID      int `json:"id"`
+		RankPos int `json:"rankPos"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]int{2: 1, 3: 2, 1: 3}
+	for _, a := range got {
+		if a.RankPos != want[a.ID] {
+			t.Errorf("allegation %d saved rankPos %d, want %d", a.ID, a.RankPos, want[a.ID])
+		}
+	}
+}
+
+// A finder credited only through a location the defect names does not count
+// toward the gate: the bullet at that line may be a different defect.
+func TestPublishGateIgnoresLocationCredit(t *testing.T) {
+	t.Setenv("KAI_REVIEW_GATE_PROPOSERS", "1")
+	l := newRcFinderLedger()
+	l.add("a.go:11 — the map is read without the lock", rcFinderMain)
+	l.add("a.go:12 — the error is dropped", rcFinderSecond)
+	l.add("a.go:10 — the index is off by one", rcFinderMain, rcFinderSecond)
+	res := &rcChallengeResult{match: finding.MatchPartial, proposed: finding.ReadinessSmallFixes, Allegations: []rcAllegationResult{
+		{ID: 1, Issue: "a.go:10 — the index is off by one", Status: rcStatusSupported},
+		{ID: 2, Issue: "a.go:11 — the map is read without the lock (also: a.go:12)", Status: rcStatusSupported},
+	}}
+	rcRecordProposers(res, l)
+	rcPublishGate(res, gateRepo(), true)
+	two := res.Allegations[1]
+	if len(two.Proposers) != 2 || len(two.LocationProposers) != 1 || two.LocationProposers[0] != rcFinderSecond {
+		t.Fatalf("proposers %v, by location %v; want both recorded and finder2 by location only", two.Proposers, two.LocationProposers)
+	}
+	if two.Status != rcStatusRefuted {
+		t.Error("a finder credited by an also-location alone got a one-vote finding published")
+	}
+	if one := res.Allegations[0]; one.Status != rcStatusSupported || len(one.LocationProposers) != 0 {
+		t.Errorf("two finders on one bullet: %+v, want published with no location credit", one)
+	}
+}
+
+// The refill goes through the same gate, so with the switch on a defect the
+// cap cut that two finders raised takes a freed slot; off, it stays cut.
+func TestRefillTakesTwoProposerDefectWithSwitchOn(t *testing.T) {
+	t.Setenv("KAI_REVIEW_TIER", "standard")
+	for _, env := range []string{"", "1"} {
+		t.Setenv("KAI_REVIEW_GATE_PROPOSERS", env)
+		res := &rcChallengeResult{match: finding.MatchPartial, proposed: finding.ReadinessSmallFixes, Allegations: []rcAllegationResult{
+			{ID: 1, Issue: "a.go:10 — raised twice", Status: rcStatusSupported},
+			{ID: 2, Issue: "a.go:10 — the same", Status: rcStatusRefuted, Reason: "Duplicate of issue 1", DuplicateOf: 1},
+			{ID: 3, Issue: "a.go:11 — raised once", Status: rcStatusSupported},
+			{ID: 4, Issue: "a.go:12 — cut, two finders", Status: rcStatusSupported, Proposers: []string{rcFinderMain, rcFinderSecond}},
+		}}
+		rcMarkRank(res, rcRankAnswer{Publish: []int{1, 3, 4}}, 2)
+		rcApplyRank(res, rcRankAnswer{Publish: []int{1, 3}}, 2) // the cap cuts 4
+		rcPublishGate(res, gateRepo(), true)
+		status := map[int]string{}
+		for _, a := range res.Allegations {
+			status[a.ID] = a.Status
+		}
+		want := map[string]string{"": rcStatusRefuted, "1": rcStatusSupported}[env]
+		if status[1] != rcStatusSupported || status[3] != rcStatusRefuted || status[4] != want {
+			t.Errorf("switch %q: %v, want 1 published, 3 withheld and 4 %s", env, status, want)
+		}
+	}
+}
+
+func TestReplayRestoreResetsRankPos(t *testing.T) {
+	res := &rcChallengeResult{Allegations: []rcAllegationResult{{ID: 1, Status: rcStatusSupported, Rank: "publish", RankPos: 2, Votes: 1}}}
+	rcReplayRestore(res)
+	if a := res.Allegations[0]; a.RankPos != 0 || a.Rank != "" || a.Votes != 0 {
+		t.Errorf("restore left the saved ranking: %+v", a)
+	}
+}
