@@ -62,6 +62,7 @@ const (
 	rcFakeIssueJudge  = "issue_criteria"
 	rcFakeTestFinder  = "testfinder"
 	rcFakeTestCheck   = "testcheck"
+	rcFakeAttachments = "attachments"
 	rcFakeUnknown     = "unknown"
 )
 
@@ -87,7 +88,12 @@ type rcFakeCall struct {
 
 // rcFakeScenario is how the models behave.
 type rcFakeScenario struct {
-	// Main is every finder agent: "review" reads both files and writes a
+	// Attachments is the attached files' call's whole answer; empty is none.
+	Attachments string
+	// FactcheckFailsOn fails every fact-check request that holds this text.
+	FactcheckFailsOn string
+	// Main is every finder agent: "clean" reads both files and finds nothing
+	// wrong; "review" reads both files and writes a
 	// review naming the bugs; "loop" reads until its turn cap; "prose" reads
 	// and answers with prose and no verdict block; "dry" answers nothing.
 	Main string
@@ -121,6 +127,8 @@ type rcFakeModelServer struct {
 
 	mu    sync.Mutex
 	calls []rcFakeCall
+	// texts is every message of each call, in the order of calls.
+	texts []string
 	rng   *rand.Rand
 }
 
@@ -208,6 +216,8 @@ func (f *rcFakeModelServer) classify(req *rcFakeRequest) string {
 		return rcFakeDescription
 	case strings.Contains(system, rcFakePrefix(rcIssueJudgeSystem)):
 		return rcFakeIssueJudge
+	case strings.Contains(system, rcFakePrefix(rcAttachmentsSystem)):
+		return rcFakeAttachments
 	case strings.Contains(system, rcFakePrefix(rcSweepSystem)):
 		return rcFakeSweep
 	case strings.Contains(system, rcFakePrefix(rcRankSystem)):
@@ -238,7 +248,9 @@ func (f *rcFakeModelServer) serve(w http.ResponseWriter, r *http.Request) {
 	step := f.classify(&req)
 	lastUser := ""
 	toolResults := 0
+	var allText strings.Builder
 	for _, m := range req.Messages {
+		allText.WriteString(rcFakeText(m.Content) + "\n")
 		if m.Role == "user" {
 			lastUser = rcFakeText(m.Content)
 		}
@@ -251,6 +263,10 @@ func (f *rcFakeModelServer) serve(w http.ResponseWriter, r *http.Request) {
 	if f.scenario.Fault != nil {
 		fault = f.scenario.Fault(step, req.Model, f.rng)
 	}
+	if fails := f.scenario.FactcheckFailsOn; step == rcFakeFactcheck && fails != "" && strings.Contains(allText.String(), fails) {
+		fault = rcFault5xx
+	}
+	f.texts = append(f.texts, allText.String())
 	prompt := lastUser
 	if f.root != "" {
 		if real, err := filepath.EvalSymlinks(f.root); err == nil {
@@ -292,6 +308,11 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		return "The reviewer read calc/calc.go and calc/total.go.", nil
 	case rcFakeIssueJudge:
 		return rcFakeIssueJudgeAnswer, nil
+	case rcFakeAttachments:
+		if f.scenario.Attachments == "" {
+			return "ISSUES:\n- (none)\n", nil
+		}
+		return f.scenario.Attachments, nil
 	case rcFakeSweep:
 		if f.scenario.Sweep == "none" {
 			return "ISSUES:\n- (none)\n", nil
@@ -359,6 +380,9 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		}
 		if toolResults < reads {
 			return "", &rcFakeToolCall{Name: "kai_view", Args: fmt.Sprintf(`{"file_path":%q,"offset":%d}`, files[toolResults%2], toolResults)}
+		}
+		if behaviour == "clean" {
+			return "The change is sound.\n\n" + rcReviewDataMarker + "\nINTENT_MATCH: verified\nMERGE_READY: 5\nSUMMARY: No defects.\nISSUES:\n- (none)\n", nil
 		}
 		if behaviour == "prose" {
 			return "I read both files. The change looks reasonable.", nil
