@@ -44,9 +44,10 @@ type rcFinderFile struct {
 	// Deleted is set for a file the change removes: there is nothing left to
 	// open in the checkout, so a tool call naming it read nothing.
 	Deleted bool `json:"deleted,omitempty"`
-	// Opened is set when a tool call of the review named this exact file.
+	// Opened is set when a view of this exact file showed the reviewer some of
+	// its lines (review_commit_views.go). It may have been only a part.
 	Opened bool `json:"opened,omitempty"`
-	// Asset is image, font or media for a file whose content was verified to
+	// Asset is image, font or media for a file whose whole content was found to
 	// be one (review_commit_assets.go), so it has no code to review.
 	Asset string `json:"asset,omitempty"`
 }

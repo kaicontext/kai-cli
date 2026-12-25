@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/kaicontext/kai-engine/finding"
@@ -141,38 +140,4 @@ func rcFinderFilesOf(base, ref string, files []rcFinderFile, listed []finding.Di
 	}
 	rcMarkAssets(identified, changed)
 	return identified, nil
-}
-
-// rcMarkOpened sets Opened on the files a tool call named. A read is resolved
-// against root, the directory the reviewer's paths start from, and compared
-// with the exact path from gitRoot: a file of the same name in another
-// directory or another checkout is not it. A file the change deletes cannot
-// have been opened.
-func rcMarkOpened(files []rcFinderFile, filesRead []string, root, gitRoot string) []rcFinderFile {
-	read := make(map[string]bool, len(filesRead))
-	for _, path := range filesRead {
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(root, path)
-		}
-		read[rcResolvedPath(path)] = true
-	}
-	base := rcResolvedPath(gitRoot)
-	marked := make([]rcFinderFile, len(files))
-	for i, file := range files {
-		file.Opened = !file.Deleted && read[filepath.Join(base, filepath.FromSlash(file.Path))]
-		marked[i] = file
-	}
-	return marked
-}
-
-// rcResolvedPath is path, cleaned, with the links in its directory followed.
-// The last element is kept: a link is a file of its own to git. A directory
-// that does not exist is left as it is spelled.
-func rcResolvedPath(path string) string {
-	path = filepath.Clean(path)
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return path
-	}
-	return filepath.Join(dir, filepath.Base(path))
 }

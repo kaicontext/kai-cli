@@ -876,7 +876,8 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		run.IncompleteStage = rcRunIncompleteStage(reason, fast)
 		if run.Diff != nil && len(run.Diff.FindersFiles) > 0 && inc != nil {
 			size := *run.Diff // the recorder's own copy stays as it is
-			size.FindersFiles = rcMarkOpened(size.FindersFiles, inc.FilesRead, repoRoot, rcWorktreeRoot(cwd))
+			size.FindersFiles = rcMarkOpened(size.FindersFiles, inc.Views, repoRoot, rcWorktreeRoot(cwd),
+				func(path string) ([]string, bool) { return rcFileLines(hash, path) })
 			run.Diff = &size
 		}
 		partial, partialReasons := rcPartialFields(run)
@@ -1385,6 +1386,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		Elapsed:      time.Since(started),
 		Turns:        rcTurns(res.Transcript),
 		FilesRead:    rcFilesRead(res.Transcript, primary.Path),
+		Views:        rcViews(res.Transcript),
 	}
 	raw := rcRestoreCodaMarker(strings.TrimSpace(res.FinalText))
 
@@ -1473,7 +1475,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 				// finding. When it is not usable the first review stands and
 				// the fallback below still gets the gate's transcript, so the
 				// files it opened are not lost either.
-				raw, inc.FinishReason, _ = rcMergeGate(raw, res2.FinalText, string(res2.FinishReason))
+				var adopted bool
+				raw, inc.FinishReason, adopted = rcMergeGate(raw, res2.FinalText, string(res2.FinishReason))
+				// What this pass viewed is behind the published review only
+				// when that review is this pass's answer or is about to be
+				// written from its transcript.
+				if adopted || rcNeedsConclusion(raw) {
+					inc.Views = append(inc.Views, rcViews(res2.Transcript)...)
+				}
 				if still := rcUnopenedChanged(scope, inc.FilesRead); len(still) > 0 {
 					fmt.Fprintf(os.Stderr, "  coverage gate: %d file(s) still unopened\n", len(still))
 				}
@@ -2022,6 +2031,8 @@ type rcIncomplete struct {
 	Elapsed     time.Duration
 	Turns       int
 	FilesRead   []string
+	// Views is what the run's file views answered (review_commit_views.go).
+	Views []rcView
 	// Challenge is the gate's structured record when it PUBLISHED a review.
 	// Unlike ChallengeFailure, the review body is real and kept; items it
 	// could not settle are listed in it under "Could not verify".

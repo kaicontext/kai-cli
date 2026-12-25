@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,10 +12,29 @@ import (
 	"github.com/kaicontext/kai-engine/finding"
 )
 
-const (
-	rcTestPNG   = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-	rcTestWOFF2 = "wOF2\x00\x01\x00\x00\x00\x00\x01\x00"
-)
+// rcTestPNG is a real picture, another one for each shade.
+func rcTestPNG(t *testing.T, shade uint8) string {
+	t.Helper()
+	picture := image.NewGray(image.Rect(0, 0, 16, 16))
+	for i := range picture.Pix {
+		picture.Pix[i] = shade + uint8(i*i)
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, picture); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// rcTestWOFF2 is a font file with a sound header and table directory: cmap,
+// head and maxp in 8 bytes of compressed data.
+func rcTestWOFF2() string {
+	return "wOF2\x00\x01\x00\x00\x00\x00\x00\x3e\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x08" + strings.Repeat("\x00", 24) +
+		"\x00\x04\x01\x36\x04\x08" + "\x01\x02\x03\x04\x05\x06\x07\x08"
+}
+
+// rcTestWAV is three samples of sound.
+const rcTestWAV = "RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x03\x00\x00\x00\x80\x81\x82\x00"
 
 // rcChangeRepo commits before, then after, and moves into the repository. A
 // name missing from after is deleted. A value of "->target" is a link, and a
@@ -166,22 +188,23 @@ func TestFinderFilesOfUnknownIsAnEmptyList(t *testing.T) {
 	}
 }
 
-// Only a file whose content is an image, font or media on every side it exists
-// on is an asset, whatever its name, and whatever git calls binary.
+// Only a file that is a sound image, font or media file on every side it
+// exists on is an asset, whatever its name or first bytes, and whatever git
+// calls binary.
 func TestFinderFilesVerifyAssets(t *testing.T) {
 	elf := "\x7fELF\x00\x00\x00\x00"
+	picture := func(shade uint8) string { return rcTestPNG(t, shade) }
 	rcChangeRepo(t,
-		map[string]string{"edited.png": rcTestPNG + "1", "was_code.png": "alert(1)\n", "was_program.png": elf, "deleted.png": rcTestPNG + "2",
-			"moved_from.png": rcTestPNG + strings.Repeat("same", 50)},
-		map[string]string{"edited.png": rcTestPNG + "3", "was_code.png": rcTestPNG + "4", "was_program.png": rcTestPNG + "5",
-			"moved to.png": rcTestPNG + strings.Repeat("same", 50),
-			"new.PNG":      rcTestPNG + "6", "font.woff2": rcTestWOFF2, "clip.mp4": "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom",
-			"run.png!": rcTestPNG + "7", "script.gif": "GIF89a=1;alert(1)\n", "wrong.png": rcTestWOFF2 + "8", "tool.png": elf + "9",
+		map[string]string{"edited.png": picture(1), "was_code.png": "alert(1)\n", "was_program.png": elf, "deleted.png": picture(2), "moved_from.png": picture(3)},
+		map[string]string{"edited.png": picture(4), "was_code.png": picture(5), "was_program.png": picture(6), "moved to.png": picture(3),
+			"new.PNG": picture(7), "font.woff2": rcTestWOFF2(), "sound.wav": rcTestWAV,
+			"run.png!": picture(8), "wrong.png": rcTestWOFF2(), "tool.png": elf + "9", "tail.png": picture(9) + "alert(1)",
+			"script.gif": "GIF89a=1;alert(1)//\x00", "shell.bmp": "BM=1\necho x\n\x00", "header.woff2": "wOF2\x00\x01\x00\x00alert(1)",
+			"huge.png": picture(10) + strings.Repeat("\x00", rcMaxAssetBytes),
 			"tool.bin": elf, "lib.wasm": "\x00asm\x01\x00\x00\x00", "doc.pdf": "%PDF-1.7\x00", "app.zip": "PK\x03\x04\x00", "drawing.svg": "<svg onload=\"x()\"/>\n",
 			"link.png": "->new.PNG", "code.pb.go": "package x\n", "go.sum": "a v1 h1:x\n", "bundle.min.js": "x()\n", "zz.go": "package zz\n"})
 	files := rcByPath(rcCutFinderFiles(t, "", 1))
-	want := map[string]string{"edited.png": rcAssetImage, "deleted.png": rcAssetImage, "moved to.png": rcAssetImage, "new.PNG": rcAssetImage,
-		"font.woff2": rcAssetFont, "clip.mp4": rcAssetMedia}
+	want := map[string]string{"edited.png": "image", "deleted.png": "image", "moved to.png": "image", "new.PNG": "image", "font.woff2": "font", "sound.wav": "media"}
 	for path, file := range files {
 		if file.Asset != want[path] {
 			t.Errorf("%s: asset = %q, want %q", path, file.Asset, want[path])
@@ -192,43 +215,25 @@ func TestFinderFilesVerifyAssets(t *testing.T) {
 			t.Errorf("%s is not in the list: %v", path, files)
 		}
 	}
-	if len(files) != 22 {
-		t.Errorf("%d files, want 22", len(files))
+	if len(files) != 26 {
+		t.Errorf("%d files, want 26", len(files))
 	}
 }
 
-// A read counts for the exact file it named and for no other.
-func TestMarkOpenedMatchesTheExactFile(t *testing.T) {
-	root := rcChangeRepo(t, nil, map[string]string{"src/a.go": "1\n", "lib/src/a.go": "2\n", "b c.go": "3\n"})
-	files := []rcFinderFile{{Path: "src/a.go"}, {Path: "b c.go"}, {Path: "gone.go", Deleted: true}}
-	opened := func(gitRoot, from string, reads ...string) string {
-		var names []string
-		for _, file := range rcMarkOpened(files, reads, from, gitRoot) {
-			if file.Opened {
-				names = append(names, file.Path)
-			}
-		}
-		return strings.Join(names, ",")
+// A change with more to check than the budget allows leaves the rest unverified.
+func TestVerifiedAssetStaysInBudget(t *testing.T) {
+	rcChangeRepo(t, nil, map[string]string{"a.png": rcTestPNG(t, 1)})
+	size := int64(len(rcTestPNG(t, 1)))
+	changed, err := rcChangedFiles("", "HEAD")
+	if err != nil || len(changed) != 1 {
+		t.Fatalf("changed = %+v, %v", changed, err)
 	}
 	for _, tc := range []struct {
-		from  string
-		reads []string
-		want  string
-	}{
-		{root, []string{"src/a.go"}, "src/a.go"},
-		{root, []string{"./src/../src/a.go"}, "src/a.go"},
-		{root, []string{filepath.Join(root, "b c.go")}, "b c.go"},
-		{filepath.Join(root, "src"), []string{"a.go"}, "src/a.go"},
-		{root, []string{"a.go"}, ""},
-		{root, []string{"lib/src/a.go", filepath.Join(root, "lib/src/a.go"), "/elsewhere/src/a.go"}, ""},
-		{root, []string{"gone.go"}, ""},
-		{root, nil, ""},
-	} {
-		if got := opened(root, tc.from, tc.reads...); got != tc.want {
-			t.Errorf("reads %q from %s: opened %q, want %q", tc.reads, tc.from, got, tc.want)
+		budget rcAssetBudget
+		want   string
+	}{{rcAssetBudget{1, 1 << 20}, "image"}, {rcAssetBudget{0, 1 << 20}, ""}, {rcAssetBudget{1, size}, "image"}, {rcAssetBudget{1, size - 1}, ""}, {rcAssetBudget{1, 0}, ""}} {
+		if got := string(rcVerifiedAsset(changed[0], &tc.budget)); got != tc.want {
+			t.Errorf("budget left %+v: %q, want %q", tc.budget, got, tc.want)
 		}
-	}
-	if files[0].Opened {
-		t.Error("the caller's list was changed")
 	}
 }

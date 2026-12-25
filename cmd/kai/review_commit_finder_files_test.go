@@ -43,9 +43,9 @@ func rcFinderFixture(t *testing.T) string {
 	initGitRepo(t, dir)
 
 	write("api/api.pb.go", lines("generated", 2000))
-	write("api/logo.png", rcTestPNG)
+	write("api/logo.png", rcTestPNG(t, 1))
 	write("api/program.png", "MZ\x00\x01 a program, whatever its name says")
-	write("web/zz_font.woff2", rcTestWOFF2)
+	write("web/zz_font.woff2", rcTestWOFF2())
 	write("api/data.bin", "\x00\x01\x02\x03")
 	write("api/package-lock.json", "{\n  \"packages\": {\n    \"node_modules/x\": {\n      \"version\": \"1.2.3\"\n    }\n  }\n}\n")
 	write("api/small.go", lines("small", 3))
@@ -72,7 +72,7 @@ func rcFinderFixture(t *testing.T) string {
 var rcFinderWant = []rcFinderFile{
 	{Path: "api/api.pb.go", Status: rcFinderOmitted, Reason: rcFinderCutGenerated},
 	{Path: "api/data.bin", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
-	{Path: "api/logo.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: rcAssetImage},
+	{Path: "api/logo.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: "image"},
 	{Path: "api/new name.go", From: "api/old name.go", Listed: "api/{old", Status: rcFinderFull},
 	{Path: "api/package-lock.json", Status: rcFinderPartial, Reason: rcFinderCutLockfile},
 	{Path: "api/program.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
@@ -85,7 +85,7 @@ var rcFinderWant = []rcFinderFile{
 	{Path: "web/caf\u00e9.go", Listed: `"web/caf\303\251.go"`, Status: rcFinderOmitted, Reason: rcFinderCutSize},
 	{Path: "web/last.go", Status: rcFinderOmitted, Reason: rcFinderCutSize},
 	{Path: "web/removed_late.go", Status: rcFinderOmitted, Reason: rcFinderCutSize, Deleted: true},
-	{Path: "web/zz_font.woff2", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: rcAssetFont},
+	{Path: "web/zz_font.woff2", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: "font"},
 }
 
 func rcSameFinderFiles(t *testing.T, got, want []rcFinderFile) {
