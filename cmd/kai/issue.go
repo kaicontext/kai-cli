@@ -70,6 +70,7 @@ type issueEvidence struct {
 type issueCriterion struct {
 	ID          string         `json:"id"`
 	Key         string         `json:"key"`
+	Version     string         `json:"version"` // absent from a server that cannot check it
 	Text        string         `json:"text"`
 	Kind        string         `json:"kind"`
 	Target      string         `json:"target"`
@@ -258,7 +259,7 @@ func (client *issueClient) call(method, path, accept string, payload any) ([]byt
 		return nil, fmt.Errorf("the server's response is over %d MB, too large to read", issueMaxResponse>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, issueServerError(resp.StatusCode, raw)
+		return nil, &issueStatusError{status: resp.StatusCode, err: issueServerError(resp.StatusCode, raw)}
 	}
 	return raw, nil
 }
@@ -381,6 +382,9 @@ func formatIssueCriterion(criterion issueCriterion) string {
 	}
 	fmt.Fprintf(&out, "  %s [%s] %s — %s\n", criterion.Key, label, issueLine(criterion.Text), verdict)
 	const proof = "       "
+	if criterion.Version != "" {
+		fmt.Fprintf(&out, "%sas shown: %s.%s\n", proof, criterion.Key, issueLine(criterion.Version))
+	}
 	if criterion.Status == "draft" {
 		return out.String()
 	}
@@ -885,6 +889,9 @@ list, with -m.`,
 	criteria := &cobra.Command{
 		Use:   "criteria",
 		Short: "Add, edit, remove and accept an issue's acceptance criteria",
+		Long: `Add, edit, remove and accept an issue's acceptance criteria.
+
+` + issueCriterionRefHelp,
 	}
 	var criteriaDraft bool
 	criteriaAdd := &cobra.Command{
@@ -926,10 +933,16 @@ is recorded but does not count until it is accepted.`,
 		Short: "Change a criterion's sentence, kind or target",
 		Long: `Change a criterion's sentence, kind or target. When setting the kind to
 test or check, supply its --target. To clear a target, set --kind review or
---kind human and pass an empty --target.`,
+--kind human and pass an empty --target.
+
+` + issueCriterionRefHelp,
 		Args: issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
+			ref, err := parseIssueCriterionRef(args[1])
+			if err != nil {
+				return err
+			}
 			payload := map[string]any{}
 			if cmd.Flags().Changed("text") {
 				if strings.TrimSpace(criteriaText) == "" {
@@ -965,7 +978,7 @@ test or check, supply its --target. To clear a target, set --kind review or
 				return errors.New("nothing to change: pass --text, --kind or --target")
 			}
 			warnIssueTestCriterion(cmd.ErrOrStderr(), kind)
-			return shared.change(cmd, http.MethodPatch, issueSuffix(number, "criteria", args[1]), payload, "criterion "+args[1]+" edited", args[1])
+			return shared.criterionChange(cmd, http.MethodPatch, number, ref, "", payload, "edited")
 		},
 	}
 	criteriaEdit.Flags().StringVar(&criteriaText, "text", "", "New sentence")
@@ -976,19 +989,29 @@ test or check, supply its --target. To clear a target, set --kind review or
 		Use:     "rm <number> <key>",
 		Aliases: []string{"remove"},
 		Short:   "Remove a criterion",
+		Long:    "Remove a criterion.\n\n" + issueCriterionRefHelp,
 		Args:    issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
-			return shared.change(cmd, http.MethodDelete, issueSuffix(number, "criteria", args[1]), nil, "criterion "+args[1]+" removed", "")
+			ref, err := parseIssueCriterionRef(args[1])
+			if err != nil {
+				return err
+			}
+			return shared.criterionChange(cmd, http.MethodDelete, number, ref, "", nil, "removed")
 		},
 	}
 	criteriaAccept := &cobra.Command{
 		Use:   "accept <number> <key>",
 		Short: "Accept a draft criterion so that it counts",
+		Long:  "Accept a draft criterion so that it counts.\n\n" + issueCriterionRefHelp,
 		Args:  issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
-			return shared.change(cmd, http.MethodPost, issueSuffix(number, "criteria", args[1], "accept"), map[string]any{}, "criterion "+args[1]+" accepted", args[1])
+			ref, err := parseIssueCriterionRef(args[1])
+			if err != nil {
+				return err
+			}
+			return shared.criterionChange(cmd, http.MethodPost, number, ref, "accept", map[string]any{}, "accepted")
 		},
 	}
 	criteriaDraftFromReport := &cobra.Command{
@@ -1011,15 +1034,21 @@ write access accepts each one with 'kai issue criteria accept'.`,
 		Use:   "waive <number> <key> --reason <why>",
 		Short: "Waive a criterion: the issue may close without it",
 		Long: `Waive a criterion, with the reason. A waived criterion no longer holds
-the issue open; who waived it and why stay on the record.`,
+the issue open; who waived it and why stay on the record.
+
+` + issueCriterionRefHelp,
 		Args: issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
+			ref, err := parseIssueCriterionRef(args[1])
+			if err != nil {
+				return err
+			}
 			reason, err := issueRequireReason(waiveReason, "say why this criterion does not have to be met")
 			if err != nil {
 				return err
 			}
-			return shared.change(cmd, http.MethodPost, issueSuffix(number, "criteria", args[1], "waive"), map[string]any{"reason": reason}, "criterion "+args[1]+" waived", args[1])
+			return shared.criterionChange(cmd, http.MethodPost, number, ref, "waive", map[string]any{"reason": reason}, "waived")
 		},
 	}
 	waive.Flags().StringVar(&waiveReason, "reason", "", "Why the criterion is waived (required)")
@@ -1027,10 +1056,15 @@ the issue open; who waived it and why stay on the record.`,
 	unwaive := &cobra.Command{
 		Use:   "unwaive <number> <key>",
 		Short: "Take back a waiver: the criterion has to be met again",
+		Long:  "Take back a waiver: the criterion has to be met again.\n\n" + issueCriterionRefHelp,
 		Args:  issueArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
-			return shared.change(cmd, http.MethodPost, issueSuffix(number, "criteria", args[1], "unwaive"), map[string]any{}, "criterion "+args[1]+" no longer waived", args[1])
+			ref, err := parseIssueCriterionRef(args[1])
+			if err != nil {
+				return err
+			}
+			return shared.criterionChange(cmd, http.MethodPost, number, ref, "unwaive", map[string]any{}, "no longer waived")
 		},
 	}
 
@@ -1039,15 +1073,19 @@ the issue open; who waived it and why stay on the record.`,
 		command := &cobra.Command{
 			Use:   use + " <number> <key>",
 			Short: short,
-			Long:  short + ".\n\nOnly a criterion of kind human takes a person's word; the others are\nproved by the change that lands.",
+			Long:  short + ".\n\nOnly a criterion of kind human takes a person's word; the others are\nproved by the change that lands.\n\n" + issueCriterionRefHelp,
 			Args:  issueArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				number, _ := parseIssueNumber(args[0]) // the command's Args check already parsed it
+				ref, err := parseIssueCriterionRef(args[1])
+				if err != nil {
+					return err
+				}
 				payload := map[string]any{"result": result}
 				if trimmed := strings.TrimSpace(note); trimmed != "" {
 					payload["note"] = trimmed
 				}
-				return shared.change(cmd, http.MethodPost, issueSuffix(number, "criteria", args[1], "evidence"), payload, "criterion "+args[1]+" recorded as "+result, args[1])
+				return shared.criterionChange(cmd, http.MethodPost, number, ref, "evidence", payload, "recorded as "+result)
 			},
 		}
 		command.Flags().StringVar(&note, "note", "", "What you saw")
