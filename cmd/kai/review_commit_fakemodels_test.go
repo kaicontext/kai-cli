@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -91,6 +92,14 @@ type rcFakeScenario struct {
 	// review naming the bugs; "loop" reads until its turn cap; "prose" reads
 	// and answers with prose and no verdict block; "dry" answers nothing.
 	Main string
+	// MainCalls, when set, replaces Main: the finder makes these calls in
+	// turn and then answers MainAnswer, rcFakeReview's when empty.
+	MainCalls  []rcFakeToolCall
+	MainAnswer string
+	// GateCalls are made after MainCalls when the coverage gate asks for a
+	// second pass, which then answers GateAnswer, or MainAnswer when empty.
+	GateCalls  []rcFakeToolCall
+	GateAnswer string
 	// AgentFor overrides Main for the finder on one model.
 	AgentFor map[string]string
 	// Conclusion answers a conclusion call: "review" (the default), "stray"
@@ -277,6 +286,9 @@ func (f *rcFakeModelServer) serve(w http.ResponseWriter, r *http.Request) {
 	f.write(w, req.Stream, text, call, usage)
 }
 
+// rcFakeCallID starts the id of every tool call the fake makes.
+const rcFakeCallID = "call_"
+
 type rcFakeToolCall struct {
 	Name string
 	Args string
@@ -339,6 +351,29 @@ func (f *rcFakeModelServer) answer(step string, req *rcFakeRequest, lastUser str
 		}
 		return rcFakeTestCheckAnswer, nil
 	case rcFakeAgent:
+		if calls := f.scenario.MainCalls; len(calls) > 0 {
+			made := 0      // the engine's own context lookup is a tool result too
+			gated := false // the engine may add a note of its own after the gate's prompt
+			for _, sent := range req.Messages {
+				gated = gated || (sent.Role == "user" && strings.Contains(rcFakeText(sent.Content), "you did not open them"))
+				if sent.Role == "tool" && strings.HasPrefix(sent.ToolCallID, rcFakeCallID) {
+					made++
+				}
+			}
+			if gated {
+				calls = append(slices.Clone(calls), f.scenario.GateCalls...)
+			}
+			if made < len(calls) {
+				return "", &calls[made]
+			}
+			if gated && f.scenario.GateAnswer != "" {
+				return f.scenario.GateAnswer, nil
+			}
+			if f.scenario.MainAnswer != "" {
+				return f.scenario.MainAnswer, nil
+			}
+			return rcFakeReview(), nil
+		}
 		files := []string{rcFakeBugFile, "calc/total.go"}
 		behaviour := f.scenario.Main
 		if b, ok := f.scenario.AgentFor[req.Model]; ok {
@@ -480,7 +515,7 @@ func (f *rcFakeModelServer) write(w http.ResponseWriter, stream bool, text strin
 	var toolCalls []map[string]any
 	if call != nil {
 		finish = "tool_calls"
-		toolCalls = []map[string]any{{"index": 0, "id": fmt.Sprintf("call_%d", len(f.Calls())), "type": "function",
+		toolCalls = []map[string]any{{"index": 0, "id": fmt.Sprintf("%s%d", rcFakeCallID, len(f.Calls())), "type": "function",
 			"function": map[string]any{"name": call.Name, "arguments": call.Args}}}
 	}
 	usage := map[string]any{"prompt_tokens": promptTokens, "completion_tokens": 5, "total_tokens": promptTokens + 5}
