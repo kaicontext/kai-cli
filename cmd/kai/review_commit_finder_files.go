@@ -31,12 +31,24 @@ const (
 // rcFinderFile is one changed file and how much of its diff the main finder
 // was given.
 type rcFinderFile struct {
-	Path   string `json:"path"`
+	// Path is the file's exact path in the repository, after a rename.
+	Path string `json:"path"`
+	// From is the path a rename or copy came from.
+	From string `json:"from,omitempty"`
+	// Listed is the bundle's diff.files name for this file when it is not
+	// Path: --numstat's spelling of a rename or an unusual name, up to its
+	// first space.
+	Listed string `json:"listed,omitempty"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
 	// Deleted is set for a file the change removes: there is nothing left to
 	// open in the checkout, so a tool call naming it read nothing.
 	Deleted bool `json:"deleted,omitempty"`
+	// Opened is set when a tool call of the review named this exact file.
+	Opened bool `json:"opened,omitempty"`
+	// Asset is image, font or media for a file whose content was verified to
+	// be one (review_commit_assets.go), so it has no code to review.
+	Asset string `json:"asset,omitempty"`
 }
 
 // rcDiffSection is one file's part of the diff rcRenderReviewDiff wrote.

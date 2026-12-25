@@ -43,7 +43,9 @@ func rcFinderFixture(t *testing.T) string {
 	initGitRepo(t, dir)
 
 	write("api/api.pb.go", lines("generated", 2000))
-	write("api/logo.png", "\x89PNG\x00\x01\x02")
+	write("api/logo.png", rcTestPNG)
+	write("api/program.png", "MZ\x00\x01 a program, whatever its name says")
+	write("web/zz_font.woff2", rcTestWOFF2)
 	write("api/data.bin", "\x00\x01\x02\x03")
 	write("api/package-lock.json", "{\n  \"packages\": {\n    \"node_modules/x\": {\n      \"version\": \"1.2.3\"\n    }\n  }\n}\n")
 	write("api/small.go", lines("small", 3))
@@ -70,18 +72,20 @@ func rcFinderFixture(t *testing.T) string {
 var rcFinderWant = []rcFinderFile{
 	{Path: "api/api.pb.go", Status: rcFinderOmitted, Reason: rcFinderCutGenerated},
 	{Path: "api/data.bin", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
-	{Path: "api/logo.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
-	{Path: "api/new name.go", Status: rcFinderFull},
+	{Path: "api/logo.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: rcAssetImage},
+	{Path: "api/new name.go", From: "api/old name.go", Listed: "api/{old", Status: rcFinderFull},
 	{Path: "api/package-lock.json", Status: rcFinderPartial, Reason: rcFinderCutLockfile},
+	{Path: "api/program.png", Status: rcFinderOmitted, Reason: rcFinderCutBinary},
 	{Path: "api/removed.go", Status: rcFinderFull, Deleted: true},
 	{Path: "api/small.go", Status: rcFinderFull},
-	{Path: "calc/calc.go", Status: rcFinderFull},
+	{Path: "calc/calc.go", Status: rcFinderFull, Opened: true},
 	{Path: "calc/large.go", Status: rcFinderFull},
 	{Path: "calc/larger.go", Status: rcFinderPartial, Reason: rcFinderCutSize},
-	{Path: "calc/total.go", Status: rcFinderOmitted, Reason: rcFinderCutSize},
-	{Path: "web/caf\u00e9.go", Status: rcFinderOmitted, Reason: rcFinderCutSize},
+	{Path: "calc/total.go", Status: rcFinderOmitted, Reason: rcFinderCutSize, Opened: true},
+	{Path: "web/caf\u00e9.go", Listed: `"web/caf\303\251.go"`, Status: rcFinderOmitted, Reason: rcFinderCutSize},
 	{Path: "web/last.go", Status: rcFinderOmitted, Reason: rcFinderCutSize},
 	{Path: "web/removed_late.go", Status: rcFinderOmitted, Reason: rcFinderCutSize, Deleted: true},
+	{Path: "web/zz_font.woff2", Status: rcFinderOmitted, Reason: rcFinderCutBinary, Asset: rcAssetFont},
 }
 
 func rcSameFinderFiles(t *testing.T, got, want []rcFinderFile) {
@@ -134,9 +138,18 @@ func TestReviewBundleListsWhatTheMainFinderWasGiven(t *testing.T) {
 		t.Fatalf("run diff = %+v, want a diff cut at %d", size, maxReviewCommitDiffBytes)
 	}
 	rcSameFinderFiles(t, size.FindersFiles, rcFinderWant)
-	// The server compares the two counts to know the list is complete.
+	// A reader matches the two lists by name to know they are the same files.
 	if len(bundle.Diff.Files) != len(size.FindersFiles) {
-		t.Errorf("the bundle has %d changed files and lists %d", len(bundle.Diff.Files), len(size.FindersFiles))
+		t.Fatalf("the bundle has %d changed files and lists %d", len(bundle.Diff.Files), len(size.FindersFiles))
+	}
+	for i, file := range size.FindersFiles {
+		listed := file.Listed
+		if listed == "" {
+			listed = file.Path
+		}
+		if bundle.Diff.Files[i].Path != listed {
+			t.Errorf("file %d is %q in diff.files and %q in the list", i, bundle.Diff.Files[i].Path, listed)
+		}
 	}
 	if got := strings.Join(bundle.Coverage.FilesRead, " "); got != "calc/calc.go calc/total.go" {
 		t.Errorf("opened = %q", got)

@@ -416,6 +416,13 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// ("2152 — ..."), which rcGroundIssue holds — visible in the inbox, but not
 	// counted, so two genuine bugs would have shipped under a green badge.
 	added, removed, files := rcCommitDiffStat(reviewCommitBase, ref)
+	if diffSize.FindersFiles != nil {
+		finderFiles, identifyErr := rcFinderFilesOf(reviewCommitBase, ref, diffSize.FindersFiles, files)
+		if identifyErr != nil {
+			fmt.Fprintf(os.Stderr, "  the diff was cut and what was left out is unknown: %v\n", identifyErr)
+		}
+		diffSize.FindersFiles = finderFiles
+	}
 	changedPaths := make([]string, 0, len(files))
 	for _, df := range files {
 		changedPaths = append(changedPaths, df.Path)
@@ -867,6 +874,11 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		}
 		run := rcRunSnapshot()
 		run.IncompleteStage = rcRunIncompleteStage(reason, fast)
+		if run.Diff != nil && len(run.Diff.FindersFiles) > 0 && inc != nil {
+			size := *run.Diff // the recorder's own copy stays as it is
+			size.FindersFiles = rcMarkOpened(size.FindersFiles, inc.FilesRead, repoRoot, rcWorktreeRoot(cwd))
+			run.Diff = &size
+		}
 		partial, partialReasons := rcPartialFields(run)
 		// incomplete rides along because the counts cannot carry it: a run
 		// that stopped before its conclusion emits no risks, no decisions and
