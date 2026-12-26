@@ -1,0 +1,28 @@
+# Diagnostic only: the immutable, already-public release is the baseline.
+# No private kit, source build, release, upload, or deploy is performed here.
+name: Windows public release smoke
+
+on:
+  # A PR would also trigger the normal private-module CI. This dedicated
+  # validation branch alone avoids that event and all main/tag release jobs.
+  push:
+    branches: ['validation/windows-v03667-public-smoke']
+    paths:
+      - '.github/workflows/windows-public-smoke.yml'
+      - 'scripts/windows-public-smoke/**'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-public-smoke:
+    if: github.repository == 'kaicontext/kai-cli' && github.ref == 'refs/heads/validation/windows-v03667-public-smoke'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate pinned public release (diagnostic baseline)
+        shell: pwsh
+        run: ./scripts/windows-public-smoke/test-release.ps1
