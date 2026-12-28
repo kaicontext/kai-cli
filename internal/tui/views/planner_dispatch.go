@@ -419,9 +419,9 @@ func recentTurnsForTriage(s *PlannerServices, sessionID string) []string {
 // RecentSessionTurns pulls the last user/assistant text messages
 // from a session store as compact "role: text" strings. Returns
 // nil when no session exists, the store is missing, or history is
-// empty. Text-only: system messages, tool calls, and tool results
-// are dropped — callers want the conversational thread, not the
-// agent's working scratchpad.
+// empty. Text-only: system messages, tool calls, tool results, and
+// messages the runner wrote in the user's role are dropped — callers
+// want the conversational thread, not the agent's working scratchpad.
 //
 // Knobs (caller-chosen because triage and critic have different
 // budgets):
@@ -459,7 +459,7 @@ func RecentSessionTurns(s *PlannerServices, sessionID string, maxMessages, maxCh
 			continue
 		}
 		text := strings.TrimSpace(m.Text())
-		if text == "" {
+		if text == "" || (m.Role == message.RoleUser && message.IsHarnessTurn(text)) {
 			continue
 		}
 		if len(text) > maxCharsPerMessage {
