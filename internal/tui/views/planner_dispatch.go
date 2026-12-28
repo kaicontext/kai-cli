@@ -459,11 +459,8 @@ func RecentSessionTurns(s *PlannerServices, sessionID string, maxMessages, maxCh
 			continue
 		}
 		text := strings.TrimSpace(m.Text())
-		if text == "" {
+		if text == "" || (m.Role == message.RoleUser && message.IsHarnessTurn(text)) {
 			continue
-		}
-		if m.Role == message.RoleUser && message.IsHarnessTurn(text) {
-			continue // the runner wrote it; it would push out a real turn
 		}
 		if len(text) > maxCharsPerMessage {
 			text = text[:maxCharsPerMessage] + "…"
