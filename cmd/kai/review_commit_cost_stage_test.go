@@ -60,10 +60,12 @@ func TestReviewCallsSendTheirStage(t *testing.T) {
 		want string
 		call func(p provider.Provider)
 	}{
-		{rcStageIntent, func(p provider.Provider) { _, _ = rcInferIntent(ctx, p, model, "subject", "", "diff") }},
-		{rcCostStageDescription, func(p provider.Provider) { _, _ = rcWriteDescription(ctx, p, model, "author", "diff") }},
-		{rcStageSweep, func(p provider.Provider) { rcRunSweep(ctx, p, model, "", []string{"a.go"}, patches) }},
-		{rcStageSweep2, func(p provider.Provider) { rcRunSweepWith(ctx, p, model, rcStageSweep2, "", []string{"a.go"}, patches) }},
+		{rcStageIntent, func(p provider.Provider) { _, _ = rcInferIntent(ctx, p, model, "subject", "", "diff", nil) }},
+		{rcCostStageDescription, func(p provider.Provider) { _, _ = rcWriteDescription(ctx, p, model, "author", "diff", nil) }},
+		{rcStageSweep, func(p provider.Provider) { rcRunSweep(ctx, p, model, "", []string{"a.go"}, patches, nil) }},
+		{rcStageSweep2, func(p provider.Provider) {
+			rcRunSweepWith(ctx, p, model, rcStageSweep2, "", []string{"a.go"}, patches, nil)
+		}},
 		// The fast pass's fact-check has no repository; its first send and
 		// the correction it asks for both carry the stage.
 		{rcStageQuickFactcheck, func(p provider.Provider) {
@@ -90,7 +92,7 @@ func TestReviewCallsSendTheirStage(t *testing.T) {
 func TestCallStageOverridesInheritedStage(t *testing.T) {
 	p, got := stageRecorder(t)
 	ctx := rcCostStage(context.Background(), rcStageMain)
-	_, _ = rcInferIntent(ctx, p, "z-ai/glm-5.2", "subject", "", "diff")
+	_, _ = rcInferIntent(ctx, p, "z-ai/glm-5.2", "subject", "", "diff", nil)
 	if s := got(); len(s) != 1 || s[0] != rcStageIntent {
 		t.Fatalf("X-Kai-Stage = %q, want [%q]", s, rcStageIntent)
 	}

@@ -67,7 +67,7 @@ type rcSpecialistRun struct {
 }
 
 // rcStartSpecialists launches every specialist whose stage names a model.
-func rcStartSpecialists(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider) []rcSpecialistRun {
+func rcStartSpecialists(runCtx, concludeCtx context.Context, opts agent.Options, prov provider.Provider, callLog *rcCallLog) []rcSpecialistRun {
 	var runs []rcSpecialistRun
 	for _, stage := range rcSpecialistStages {
 		model := rcEnsembleModel(stage)
@@ -92,13 +92,14 @@ func rcStartSpecialists(runCtx, concludeCtx context.Context, opts agent.Options,
 		go func(sf *rcSecondFinder, spec agent.Options) {
 			started := time.Now()
 			out := rcFinderResult{Model: spec.Model}
-			res, err := rcRunAgent(ctx, label, spec)
+			specialistCalls := callLog.about(rcCallSubject{Finder: label})
+			res, err := rcRunAgent(ctx, label, spec, specialistCalls)
 			if err != nil {
 				out.Err = err
 			} else if res != nil {
 				raw := rcRestoreCodaMarker(strings.TrimSpace(res.FinalText))
 				if rcNeedsConclusion(raw) {
-					if c, _ := rcConcludeWithModel(concludeCtx, prov, label+rcConclusionSuffix, spec.Model, res.Transcript); c != "" {
+					if c, _ := rcConcludeWithModel(concludeCtx, prov, label+rcConclusionSuffix, spec.Model, res.Transcript, specialistCalls); c != "" {
 						raw = rcRestoreCodaMarker(c)
 					}
 				}

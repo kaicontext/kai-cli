@@ -436,8 +436,9 @@ func rcIssueCriteriaSection(report *rcIssueCriteriaReport) string {
 	return section.String()
 }
 
-// rcIssueJudgeAsk is the judge's model call on prov.
-func rcIssueJudgeAsk(prov provider.Provider, model, effort string) rcIssueAsk {
+// rcIssueJudgeAsk is the judge's model call on prov, recorded in callLog
+// (nil records nothing).
+func rcIssueJudgeAsk(prov provider.Provider, model, effort string, callLog *rcCallLog) rcIssueAsk {
 	return func(ctx context.Context, prompt string) (string, error) {
 		resp, err := rcSend(rcCostStage(ctx, rcCostStageIssueCriteria), prov, provider.Request{
 			Model:           model,
@@ -446,7 +447,7 @@ func rcIssueJudgeAsk(prov provider.Provider, model, effort string) rcIssueAsk {
 			ReasoningEffort: effort,
 			Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: prompt}}}},
 			NoCache:         rcOneShotNoCache,
-		})
+		}, callLog)
 		if err != nil {
 			return "", err
 		}

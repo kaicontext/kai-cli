@@ -79,7 +79,7 @@ func rcHistoryScenario(t *testing.T) (*rcTrace, *rcChallengeResult) {
 	rcMarkRank(res, rank, 3)
 	rcApplyRank(res, rank, 3)
 	rcPublishGate(res, gateRepoFor("a.go", 3, 11), false)
-	trace.groupFolds([]rcGroupFold{{Repeat: rcHistGrouped, Into: rcHistPublished}})
+	trace.grouping(rcGrouping{Folds: []rcGroupFold{{Repeat: rcHistGrouped, Into: rcHistPublished}}, Answer: "2 = 1"})
 	trace.annotate(res, nil)
 	for _, allegation := range res.Allegations {
 		if allegation.Status == rcStatusSupported && allegation.GroupedInto == 0 {
@@ -168,7 +168,7 @@ func TestTraceCheckEventsFollowTheStages(t *testing.T) {
 	allegation := rcAllegationResult{ID: 3, Issue: "a.go:3 — x", Status: rcStatusSupported, Rank: "publish", rankPos: 2, DuplicateOf: 1,
 		Evidence: []rcCitationRef{{Source: 2, LineStart: 4, LineEnd: 5, Coord: rcCoordRows, text: "x := y\nreturn x"}},
 		Original: &rcOriginalWording{Issue: "a.go:3 — the check's words"},
-		record: rcStageRecord{CheckVerdict: rcStatusRefuted, CheckReason: "why", Confidence: &nine, CheckImpact: "high", batch: 2, batches: 3,
+		record: rcStageRecord{CheckVerdict: rcStatusRefuted, CheckReason: "why", Confidence: &nine, CheckImpact: "high", CheckBatch: 2, CheckBatches: 3,
 			Scored:    &rcScoreChange{From: rcStatusRefuted, To: rcStatusSupported, Bar: 5, Impact: "high"},
 			voteGroup: []int{1, 3}, Gate: &rcGateRecord{Pass: rcGatePassMain, Rule: rcGateRuleNone}}}
 	events := rcAllegationEvents(allegation, &rcSelectionRecord{Cap: 4}, false)
@@ -199,14 +199,17 @@ func TestTraceFirstCheckEventKeepsItsScore(t *testing.T) {
 	firstConfidence, secondConfidence := 7, 2
 	allegation := rcAllegationResult{ID: 1, Issue: "a.go:3 — x", Status: rcStatusRefuted,
 		record: rcStageRecord{CheckVerdict: rcStatusRefuted, CheckReason: "second why", Confidence: &secondConfidence, CheckImpact: "medium",
-			FirstCheck: &rcCheckVerdict{Verdict: rcStatusSupported, Reason: "first why", Confidence: &firstConfidence, Impact: "high"}}}
+			FirstCheck: &rcCheckVerdict{Verdict: rcStatusSupported, Reason: "first why", Confidence: &firstConfidence, Impact: "high",
+				Finding: "first finding", Evidence: []rcCitationRef{{Source: 1, LineStart: 3, LineEnd: 4, Coord: rcCoordRows}}}}}
 	events := rcAllegationEvents(allegation, nil, false)
 	if len(events) < 2 || events[0].Stage != rcEventFactCheck || events[1].Stage != rcEventFactCheck {
 		t.Fatalf("events = %+v, want the first check, then the second", events)
 	}
 	first, second := events[0], events[1]
-	if first.Action != rcStatusSupported || first.Details["confidence"] != firstConfidence || first.Details["impact"] != "high" {
-		t.Errorf("first check event = %+v, want supported at confidence 7, high impact", first)
+	evidence, _ := first.Details["evidence"].([]map[string]any)
+	if first.Action != rcStatusSupported || first.Details["confidence"] != firstConfidence || first.Details["impact"] != "high" ||
+		first.Details["finding"] != "first finding" || len(evidence) != 1 {
+		t.Errorf("first check event = %+v, want supported at confidence 7, high impact, with its finding and evidence", first)
 	}
 	if second.Action != rcStatusRefuted || second.Details["confidence"] != secondConfidence || second.Details["impact"] != "medium" {
 		t.Errorf("second check event = %+v, want refuted at confidence 2, medium impact", second)

@@ -134,7 +134,7 @@ func TestContradictoryRefutationIsSentBackThenDemoted(t *testing.T) {
 				}
 				return rcSubmit(t, tc.second(t)), nil
 			}}
-			got, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil)
+			got, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -281,7 +281,7 @@ func TestGateLookupBecomesACitableSource(t *testing.T) {
 		t.Fatal("unexpected call")
 		return provider.Response{}, errors.New("unreachable")
 	}}
-	got, err := rcChallengeDraft(ctx, p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil)
+	got, err := rcChallengeDraft(ctx, p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestNoLookupsWithoutARepo(t *testing.T) {
 		}
 		return rcSubmit(t, rcCDChecks()), nil
 	}}
-	if _, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil); err != nil {
+	if _, err := rcChallengeDraft(context.Background(), p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -334,7 +334,7 @@ func TestGateEffortOnlyOnTheGroundedPath(t *testing.T) {
 				}
 				return rcSubmit(t, rcCDChecks()), nil
 			}}
-			if _, err := rcChallengeDraft(tc.ctx, p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil); err != nil {
+			if _, err := rcChallengeDraft(tc.ctx, p, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 		})

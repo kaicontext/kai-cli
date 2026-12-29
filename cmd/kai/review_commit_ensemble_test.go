@@ -366,7 +366,7 @@ func TestSeededFinderWithNoTimeLeftIsPartialOnlyWhenItWouldRun(t *testing.T) {
 	} {
 		t.Setenv("KAI_FINDER2_MODEL", c.finder2)
 		rcRunStart(rcRisk{}, rcProfileNone, nil)
-		if sf := rcStartSeededFinder(context.Background(), context.Background(), agent.Options{Model: c.main}, nil, nil, c.left); sf != nil {
+		if sf := rcStartSeededFinder(context.Background(), context.Background(), agent.Options{Model: c.main}, nil, nil, c.left, nil); sf != nil {
 			t.Fatalf("%s: a finder started", c.name)
 		}
 		if got := slices.Contains(rcPartialReasons(), rcFinderFailed(rcStageFinder2)); got != c.partial {

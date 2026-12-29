@@ -75,7 +75,7 @@ type rcHumanized struct {
 
 // rcHumanize rewords the supported allegations in res. It never changes a
 // status, and does nothing when its stage is off.
-func rcHumanize(ctx context.Context, prov provider.Provider, intent string, res *rcChallengeResult) {
+func rcHumanize(ctx context.Context, prov provider.Provider, intent string, res *rcChallengeResult, callLog *rcCallLog) {
 	model := rcEnsembleModel(rcStageHumanize)
 	if model == "" || res == nil {
 		return
@@ -106,13 +106,15 @@ func rcHumanize(ctx context.Context, prov provider.Provider, intent string, res 
 	effort := rcStageEffort(rcStageHumanize)
 	cctx, cancel := context.WithTimeout(ctx, rcHumanizeTimeout)
 	defer cancel()
+	pickedIDs := rcAllegationIDs(res, picked)
+	humanizeCalls := callLog.about(rcCallSubject{Allegations: pickedIDs})
 	resp, err := rcSend(rcCostStage(cctx, rcStageHumanize), prov, provider.Request{
 		Model:           model,
 		System:          rcHumanizeSystem,
 		MaxTokens:       rcTokensFor(600+400*len(picked), effort),
 		ReasoningEffort: effort,
 		Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: b.String()}}}},
-	})
+	}, humanizeCalls)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "  humanize (%s) failed: %v — keeping the fact-check's wording\n", model, err)
 		rcNotePartial(rcPartialHumanizeFailed)

@@ -315,6 +315,14 @@ type rcChallengeResult struct {
 	Merges          *rcMergeSummary    `json:"merges,omitempty"`
 	Trace           []rcCandidateTrace `json:"trace,omitempty"`
 	TraceAccounting *rcTraceAccounting `json:"traceAccounting,omitempty"`
+	// What the stages were given and answered, also only with
+	// KAI_REVIEW_TRACE=1 (review_commit_trace_inputs.go): the intent they
+	// read, the diffs cut short, the coverage gate's pass and the grouping's
+	// answer.
+	Intent       string                `json:"intent,omitempty"`
+	DiffCuts     []rcDiffCut           `json:"diffCuts,omitempty"`
+	CoverageGate *rcCoverageGateRecord `json:"coverageGate,omitempty"`
+	Grouping     *rcGroupingRecord     `json:"grouping,omitempty"`
 
 	// What the answer said about coverage and the verdict, kept so batches of
 	// one draft (rcChallengeBatches) can be reassembled into one review.
@@ -647,15 +655,15 @@ func rcResponseText(resp provider.Response) string {
 // does not exist gets ONE correction round; whatever is still unresolvable
 // afterwards makes its allegation unresolved — it never withholds the review.
 func rcChallengeReview(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
-	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox, nil, nil)
+	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox, nil, nil, nil)
 }
 
 // rcChallengeReviewWith is rcChallengeReview with extra, per-file sources —
 // the diff sweep's chunks — that each batch receives only when its
 // allegations name a file the source covers. It adds the check's work to
 // gateWork, which may be nil. trace records the repeats folded before the
-// check (nil records nothing).
-func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, gateWork *rcGateWork, trace *rcTrace) (*rcChallengeResult, error) {
+// check, and callLog every model call (nil records nothing).
+func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, draft string, sources, extra []rcSource, sandbox *rcShellSandbox, gateWork *rcGateWork, trace *rcTrace, callLog *rcCallLog) (*rcChallengeResult, error) {
 	// A decision that names no stake never reaches the check or the score
 	// (review_commit_stakes.go).
 	if d, n := rcDropStakelessDecisions(draft); n > 0 {
@@ -681,7 +689,7 @@ func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, d
 	// repeat, as "(also: …)" locations, before anything is checked.
 	draft, folds := rcFoldRepeatedIssues(draft)
 	trace.repeatFolds(folds)
-	res, err := rcChallengeBatches(ctx, prov, model, draft, sources, extra, sandbox, gateWork)
+	res, err := rcChallengeBatches(ctx, prov, model, draft, sources, extra, sandbox, gateWork, callLog)
 	if err != nil || len(speculative) == 0 {
 		return res, err
 	}
@@ -695,7 +703,7 @@ func rcChallengeReviewWith(ctx context.Context, prov provider.Provider, model, d
 // rcChallengeDraftOnce is one attempt of the gate itself, over a draft whose
 // speculative issues are already gone. rcChallengeDraft (review_commit_backoff.go)
 // is what callers use: it repeats this attempt after a temporary 402.
-func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
+func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) (*rcChallengeResult, error) {
 	_, issues, decisions, _, _, _ := rcParseReviewOutput(draft)
 	if len(issues) == 0 && len(decisions) == 0 {
 		return &rcChallengeResult{Review: draft}, nil
@@ -781,7 +789,7 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 		// If a cheap non-reasoning challenge model is ever configured,
 		// provider.IsReasoningModel is the gate to reach for — see
 		// rcFastModel, which already makes exactly that distinction.
-		resp, err := rcSend(ctx, prov, provider.Request{Model: model, System: system, Messages: msgs, Tools: available, MaxTokens: rcChallengeMaxTokens, ReasoningEffort: rcGateEffort(ctx)})
+		resp, err := rcSend(ctx, prov, provider.Request{Model: model, System: system, Messages: msgs, Tools: available, MaxTokens: rcChallengeMaxTokens, ReasoningEffort: rcGateEffort(ctx)}, callLog)
 		if err != nil {
 			return nil, fmt.Errorf("challenge call: %w", err)
 		}
@@ -805,7 +813,7 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 		for _, call := range calls {
 			if call.Name == "submit_review" {
 				if len(calls) == 1 {
-					return rcValidateOrRepair(ctx, prov, model, system, msgs, resp, call.Input, call.ID, issues, decisions, sources)
+					return rcValidateOrRepair(ctx, prov, model, system, msgs, resp, call.Input, call.ID, issues, decisions, sources, callLog)
 				}
 				if sandbox == nil && repo == nil {
 					return nil, fmt.Errorf("challenge submitted before its pending experiments completed")
@@ -862,7 +870,7 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 			results = append(results, tr)
 		}
 		if len(results) == 0 {
-			return rcValidateOrRepair(ctx, prov, model, system, msgs, resp, rcResponseText(resp), "", issues, decisions, sources)
+			return rcValidateOrRepair(ctx, prov, model, system, msgs, resp, rcResponseText(resp), "", issues, decisions, sources, callLog)
 		}
 		msgs = append(msgs, message.Message{Role: message.RoleAssistant, Parts: resp.Parts}, message.Message{Role: message.RoleUser, Parts: results})
 		available = []tools.ToolInfo{rcSubmitReviewToolInfo()}
@@ -928,10 +936,10 @@ func (e rcCitationProblem) String() string {
 // first answer is published in its degraded form rather than withheld: the
 // per-item verdicts that did validate are real, and the unresolved items say
 // why they are unresolved. Semantic uncertainty is never retried.
-func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, raw, callID string, issues, decisions []string, sources []rcSource) (*rcChallengeResult, error) {
+func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, raw, callID string, issues, decisions []string, sources []rcSource, callLog *rcCallLog) (*rcChallengeResult, error) {
 	res, problems, err := rcValidateChallenge(raw, issues, decisions, sources)
 	if err != nil {
-		return rcRepairSubmission(ctx, prov, model, system, msgs, failed, callID, issues, decisions, sources, err)
+		return rcRepairSubmission(ctx, prov, model, system, msgs, failed, callID, issues, decisions, sources, err, callLog)
 	}
 	repo := rcRepoFrom(ctx)
 	verdicts := rcVerdictProblems(res, repo)
@@ -959,7 +967,7 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 		feedback += "Reconsider each contradicted verdict on the evidence and make its verdict and reason agree. "
 	}
 	feedback += "Then resubmit the COMPLETE answer via submit_review. The original submitted answer is above. Do not treat this validation message as evidence about any allegation. If evidence cannot establish a verdict, mark it unverified rather than manufacturing support. All original checks still apply. No additional experiments or lookups are available. This is the only correction attempt."
-	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback)
+	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback, callLog)
 	if resubErr != nil {
 		return degraded(resubErr.Error())
 	}
@@ -1016,7 +1024,7 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 // "cannot unmarshal string into field checks of type rcIssueCheck" names an
 // internal type the model has never seen. Stating all the rules costs nothing
 // and covers every branch.
-func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID string, issues, decisions []string, sources []rcSource, cause error) (*rcChallengeResult, error) {
+func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID string, issues, decisions []string, sources []rcSource, cause error, callLog *rcCallLog) (*rcChallengeResult, error) {
 	fmt.Fprintf(os.Stderr, "  challenge submission rejected (%v); requesting one corrected resubmission within the remaining deadline…\n", cause)
 	feedback := fmt.Sprintf("Your submission was rejected: %v.\n\n"+
 		"Resubmit the COMPLETE answer as a submit_review tool call, not as prose. Required SHAPE:\n"+
@@ -1030,7 +1038,7 @@ func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, syst
 		"- every check and decision needs a non-empty \"reason\"; a supported check also needs a non-empty \"finding\";\n"+
 		"- a supported or refuted verdict needs at least one evidence citation.\n\n"+
 		"Your findings do not change — re-express the SAME assessment under these rules. Do not drop items to make it fit. Do not treat this rejection as evidence about any allegation. If evidence cannot establish a verdict, mark it unverified rather than manufacturing support. No additional experiments are available. This is the only correction attempt.", cause)
-	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback)
+	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback, callLog)
 	if resubErr != nil {
 		fmt.Fprintf(os.Stderr, "  challenge: corrected resubmission not obtained (%v)\n", resubErr)
 		return nil, cause
@@ -1064,7 +1072,7 @@ func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, syst
 // submit_review is the only tool offered: the correction turn re-expresses an
 // answer the model has already reached, and a new experiment at this point
 // would add a source the original submission could not have cited.
-func rcRequestResubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID, feedback string) (string, error) {
+func rcRequestResubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID, feedback string, callLog *rcCallLog) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -1078,7 +1086,7 @@ func rcRequestResubmission(ctx context.Context, prov provider.Provider, model, s
 	// "correction call: context deadline exceeded" under the constraint.
 	// rcRequestResubmission accepts a plain-JSON reply, so the repair does
 	// not depend on a tool call to work.
-	resp, sendErr := rcSend(ctx, prov, provider.Request{Model: model, System: system, Messages: retryMsgs, Tools: []tools.ToolInfo{rcSubmitReviewToolInfo()}, MaxTokens: rcChallengeMaxTokens, ReasoningEffort: rcGateEffort(ctx)})
+	resp, sendErr := rcSend(ctx, prov, provider.Request{Model: model, System: system, Messages: retryMsgs, Tools: []tools.ToolInfo{rcSubmitReviewToolInfo()}, MaxTokens: rcChallengeMaxTokens, ReasoningEffort: rcGateEffort(ctx)}, callLog)
 	if sendErr != nil {
 		return "", fmt.Errorf("correction call: %w", sendErr)
 	}

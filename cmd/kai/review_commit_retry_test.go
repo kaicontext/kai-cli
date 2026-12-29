@@ -300,7 +300,7 @@ const rcStrayConclusion = "<tool_call>kai_code_read add.go</arg_value></tool_cal
 func TestConclusionRejectsStrayToolCallText(t *testing.T) {
 	rcPartialAndBackups(t, rcTestKimi)
 	p := &rcModelLog{reply: func(string) provider.Response { return rcTextReply(rcStrayConclusion) }}
-	got, category := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript)
+	got, category := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript, nil)
 	if got != "" {
 		t.Errorf("adopted %q as a conclusion", got)
 	}
@@ -320,7 +320,7 @@ func TestConclusionFailsOverToTheSetOnly(t *testing.T) {
 		}
 		return provider.Response{}
 	}}
-	got, category := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript)
+	got, category := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript, nil)
 	if !rcUsableCoda(got) || category != "" {
 		t.Errorf("got %q (%q), want the peer's review", got, category)
 	}
@@ -332,7 +332,7 @@ func TestConclusionFailsOverToTheSetOnly(t *testing.T) {
 func TestConclusionWithNoBackupsRetriesItselfOnly(t *testing.T) {
 	rcPartialAndBackups(t, "")
 	p := &rcModelLog{reply: func(string) provider.Response { return provider.Response{} }}
-	got, category := rcConcludeFromTranscript(context.Background(), p, "claude-sonnet-5-5", rcConclusionTranscript)
+	got, category := rcConcludeFromTranscript(context.Background(), p, "claude-sonnet-5-5", rcConclusionTranscript, nil)
 	if got != "" || category != "empty" {
 		t.Errorf("got %q (%q)", got, category)
 	}
@@ -353,7 +353,7 @@ func TestConclusionProviderFailureSkipsSameModelRetry(t *testing.T) {
 		}
 		return rcTextReply(rcTestReview()), nil
 	}}
-	got, _ := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript)
+	got, _ := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript, nil)
 	if !rcUsableCoda(got) {
 		t.Errorf("got %q", got)
 	}
@@ -399,7 +399,7 @@ func TestConclusionBackupWalkStops(t *testing.T) {
 				}
 				return provider.Response{}, errors.New("kailab provider: 503: overloaded")
 			}}
-			got, category := rcConcludeFromTranscript(ctx, p, rcTestGLM, rcConclusionTranscript)
+			got, category := rcConcludeFromTranscript(ctx, p, rcTestGLM, rcConclusionTranscript, nil)
 			if g := strings.Join(models, ","); g != tc.wantModels {
 				t.Errorf("attempts = %s, want %s", g, tc.wantModels)
 			}
@@ -419,7 +419,7 @@ func TestConclusionStripsStrayToolCallsFromARealReview(t *testing.T) {
 	p := &rcModelLog{reply: func(string) provider.Response {
 		return rcTextReply(rcStrayConclusion + "\n" + rcTestReview())
 	}}
-	got, _ := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript)
+	got, _ := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript, nil)
 	if !rcUsableCoda(got) || strings.Contains(got, "tool_call") || strings.Contains(got, "arg_value") {
 		t.Errorf("got %q", got)
 	}
@@ -439,7 +439,7 @@ func TestConclusionWithPartialOffIsToday(t *testing.T) {
 		prompts = append(prompts, req.Model+": "+last.Text())
 		return rcTextReply(rcStrayConclusion), nil
 	}}
-	got, category := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript)
+	got, category := rcConcludeFromTranscript(context.Background(), p, rcTestGLM, rcConclusionTranscript, nil)
 	if got != rcStrayConclusion || category != "" {
 		t.Errorf("got %q (%q), want the reply adopted as it was", got, category)
 	}

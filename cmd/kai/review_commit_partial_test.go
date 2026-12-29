@@ -161,7 +161,7 @@ func TestSendOnSet(t *testing.T) {
 			t.Setenv("KAI_REVIEW_FALLBACK_MODELS", tc.backups)
 			rcRunStart(rcRisk{}, rcProfileNone, map[string]string{rcStageRank: "set/primary"})
 			p := &rcScriptedSend{script: tc.script}
-			resp, err := rcSend(ctx, p, req)
+			resp, err := rcSend(ctx, p, req, nil)
 			if got := strings.Join(p.asked, ","); got != tc.wantAsk {
 				t.Errorf("asked %s, want %s", got, tc.wantAsk)
 			}
@@ -242,7 +242,7 @@ func TestBlankSweepIsNoPass(t *testing.T) {
 	for mode, want := range map[string]int{"": 1, "record": 0} {
 		t.Setenv("KAI_REVIEW_PARTIAL", mode)
 		t.Setenv("KAI_REVIEW_FALLBACK_MODELS", "")
-		if got := rcRunSweep(context.Background(), blank, "m", "", []string{"a.go"}, patches).Passes; got != want {
+		if got := rcRunSweep(context.Background(), blank, "m", "", []string{"a.go"}, patches, nil).Passes; got != want {
 			t.Errorf("KAI_REVIEW_PARTIAL=%q: passes = %d, want %d", mode, got, want)
 		}
 	}

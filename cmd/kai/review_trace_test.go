@@ -90,3 +90,50 @@ func TestReviewTraceListsTheCandidatesAStageStopped(t *testing.T) {
 		t.Errorf("a bundle without a trace: %v", err)
 	}
 }
+
+// --calls lists every model call with its numbers, candidates and lookups,
+// and --id names the calls that checked the allegation, with their lookups.
+func TestReviewTraceShowsTheCalls(t *testing.T) {
+	_, res := rcHistoryScenario(t)
+	res.Allegations[0].CheckCalls = []int{2}
+	res.Allegations[0].CheckBatch, res.Allegations[0].CheckBatches = 1, 2
+	calls := []rcModelCall{
+		{ID: 1, Stage: rcStageMain, Kind: rcCallAgent, Model: "m", Effort: rcEffortOff, Ms: 61000, TokensIn: 900, TokensOut: 80,
+			ReasoningTokens: 0, Turns: []rcCallTurn{{Turn: 1}, {Turn: 2}}, Retries: 1, FinishReason: "end_turn", Candidates: []string{"main-1", "main-2"}},
+		{ID: 2, Stage: rcStageFactcheck, Kind: rcCallOneShot, Model: "checker", Effort: "medium", Attempt: rcAttemptBackup, FallbackFrom: "first",
+			Ms: 1500, TokensIn: 300, TokensOut: 40, ReasoningTokens: 25, ThinkingChars: 90, CostUSD: 0.0123, FinishReason: "max_tokens", CutOff: true,
+			Lookups: []rcCallLookup{{Tool: "kai_view", Input: `{"file_path":"a.go"}`}}, Candidates: []string{"main-1", "finder2-1"}},
+	}
+	bundle, err := json.Marshal(map[string]any{"challenge": res, "calls": calls})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	if err := os.WriteFile(path, bundle, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := rcShowTraceText(t, path, rcTraceQuery{Calls: true})
+	for _, want := range []string{
+		"#1   main", "61.0s · 900 in, 80 out, 0 reasoning", "2 turns, 1 retries", "main-1, main-2",
+		"#2   factcheck", "backup for first", "25 reasoning (90 chars of thinking)", "$0.0123", "max_tokens (cut off)",
+		`lookup: kai_view {"file_path":"a.go"}`,
+	} {
+		if !strings.Contains(listed, want) {
+			t.Errorf("review-trace --calls lacks %q:\n%s", want, listed)
+		}
+	}
+	shown := rcShowTraceText(t, path, rcTraceQuery{ID: 1})
+	for _, want := range []string{"batch:  1 of 2", "checked by #2", `lookup: kai_view {"file_path":"a.go"}`} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("review-trace --id 1 lacks %q:\n%s", want, shown)
+		}
+	}
+	if summary := rcShowTraceText(t, path, rcTraceQuery{}); !strings.Contains(summary, "2 model calls: 1200 tokens in, 120 out (25 reasoning), $0.0123") {
+		t.Errorf("summary =\n%s", summary)
+	}
+	var out bytes.Buffer
+	if err := rcShowTrace(&out, path, rcTraceQuery{Calls: true, ID: 1}); err == nil {
+		t.Error("--calls with --id was accepted")
+	}
+}

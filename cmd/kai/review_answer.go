@@ -251,10 +251,11 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 }
 
 // rcSendAnswer returns the model that answered, including a set backup. This
-// command does not start a review run, so it records no run report; rcSendOnSet
-// still owns the same retry and fallback policy as the review stages.
+// command does not start a review run, so it records no run report and no
+// call log (nil); rcSendOnSet still owns the same retry and fallback policy as
+// the review stages.
 func rcSendAnswer(ctx context.Context, prov provider.Provider, req provider.Request) (provider.Response, string, error) {
-	return rcSendOnSet(ctx, prov, req, rcStageOf(ctx))
+	return rcSendOnSet(ctx, prov, req, rcStageOf(ctx), nil)
 }
 
 // rcRunAnswerSummary runs a summary task against this clone: samples are

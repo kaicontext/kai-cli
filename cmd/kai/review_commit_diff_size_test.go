@@ -45,7 +45,7 @@ func rcRankTestRun(t *testing.T, size rcRunDiff, diff string) (*rcRunReport, str
 		{ID: 1, Issue: "src/f000.go:3 — nil map write panics", Status: rcStatusSupported},
 		{ID: 2, Issue: "src/f001.go:4 — race on counter", Status: rcStatusSupported},
 	}}
-	if !rcRankSupported(context.Background(), models, "fix things", diff, 2, res, rcRun) {
+	if !rcRankSupported(context.Background(), models, "fix things", diff, 2, res, rcRun, nil) {
 		t.Fatal("the selection did not run")
 	}
 	return rcRunSnapshot(), sent
@@ -140,7 +140,7 @@ func TestDiffSizeJSONShape(t *testing.T) {
 		t.Error("the selection made a call for one confirmed defect")
 		return provider.Response{}, nil
 	}}
-	if rcRankSupported(context.Background(), models, "", "diff", 1, oneDefect, rcRun) {
+	if rcRankSupported(context.Background(), models, "", "diff", 1, oneDefect, rcRun, nil) {
 		t.Fatal("the selection ran for one confirmed defect")
 	}
 	b, err = json.Marshal(rcRunSnapshot())

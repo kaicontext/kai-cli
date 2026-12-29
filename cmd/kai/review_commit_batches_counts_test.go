@@ -25,7 +25,7 @@ func TestGateWorkCountsBatchesAndRetries(t *testing.T) {
 		issues = append(issues, "a.go:"+strconv.Itoa(i)+" — defect "+strconv.Itoa(i))
 	}
 	gateWork := &rcGateWork{}
-	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(issues...), rcCDSources, nil, nil, gateWork) // every call fails; only the counts matter
+	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(issues...), rcCDSources, nil, nil, gateWork, nil) // every call fails; only the counts matter
 	if want := (rcGateWork{Allegations: 7, Batches: 2, Retried: 7}); *gateWork != want {
 		t.Fatalf("gate work = %+v, want %+v", *gateWork, want)
 	}
@@ -38,7 +38,7 @@ func TestGateWorkCountsOneCall(t *testing.T) {
 		return rcSubmit(t, rcAnswerFor(req)), nil
 	}}
 	gateWork := &rcGateWork{}
-	if _, err := rcChallengeBatchesRaw(context.Background(), answeringGate, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil, gateWork); err != nil {
+	if _, err := rcChallengeBatchesRaw(context.Background(), answeringGate, "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil, gateWork, nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := (rcGateWork{Allegations: len(rcCDIssues), Batches: 1}); *gateWork != want {
@@ -49,7 +49,7 @@ func TestGateWorkCountsOneCall(t *testing.T) {
 // A one-call draft whose call fails counts its allegations as retried.
 func TestGateWorkCountsOneCallRetried(t *testing.T) {
 	gateWork := &rcGateWork{}
-	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil, gateWork) // every call fails; only the counts matter
+	_, _ = rcChallengeBatchesRaw(context.Background(), rcFailingGate(), "test", rcTestReview(rcCDIssues...), rcCDSources, nil, nil, gateWork, nil) // every call fails; only the counts matter
 	if want := (rcGateWork{Allegations: len(rcCDIssues), Batches: 1, Retried: len(rcCDIssues)}); *gateWork != want {
 		t.Fatalf("gate work = %+v, want %+v", *gateWork, want)
 	}

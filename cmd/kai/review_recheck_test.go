@@ -68,7 +68,7 @@ func TestRecheckRunsTheSavedInputAndCountsFlips(t *testing.T) {
 		}
 		return rcSubmit(t, answer), nil
 	}}
-	out := rcRecheck(context.Background(), p, &rec, in.Model, in.Effort, 3, false)
+	out := rcRecheck(context.Background(), p, &rec, in.Model, in.Effort, 3, false, rcTraceSetting{})
 	if len(out.Runs) != 3 || calls != 3 {
 		t.Fatalf("runs = %d, calls = %d, want 3 each", len(out.Runs), calls)
 	}

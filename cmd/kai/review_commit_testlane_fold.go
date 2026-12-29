@@ -106,8 +106,9 @@ const rcTestSameMaxTokens = 4096
 var rcTestSameLineRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s*)?F(\d+)\s*=\s*D(\d+)\s*[.,;]?\s*$`)
 
 // rcTestSameAsk is the call rcTestFoldSameAsDefect makes in a review, nil
-// when no model is named for the check.
-func rcTestSameAsk(ctx context.Context, prov provider.Provider, model string) rcTestAsk {
+// when no model is named for the check. callLog records it (nil records
+// nothing).
+func rcTestSameAsk(ctx context.Context, prov provider.Provider, model string, callLog *rcCallLog) rcTestAsk {
 	if model == "" || prov == nil {
 		return nil
 	}
@@ -120,7 +121,7 @@ func rcTestSameAsk(ctx context.Context, prov provider.Provider, model string) rc
 			MaxTokens:       rcTestSameMaxTokens,
 			ReasoningEffort: "low",
 			Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: user}}}},
-		})
+		}, callLog)
 		if sendErr != nil {
 			return "", sendErr
 		}

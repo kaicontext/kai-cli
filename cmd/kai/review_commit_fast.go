@@ -198,7 +198,7 @@ func rcRunFastReview(ctx context.Context, prov provider.Provider, model, challen
 		MaxTokens:       rcTokensFor(rcFastMaxTokens, rcStageEffort(rcStageQuickDraft)),
 		ReasoningEffort: rcStageEffort(rcStageQuickDraft),
 		Messages:        []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: user.String()}}}},
-	})
+	}, nil)
 	if err != nil {
 		return "", nil, fmt.Errorf("fast review call: %w", err)
 	}

@@ -109,9 +109,9 @@ func rcBackoffDelay(attempt int) time.Duration {
 // rcChallengeDraft checks a draft's allegations. A temporary 402 is retried
 // with backoff, a single allegation included, and every other failure comes
 // back as it is.
-func rcChallengeDraft(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
+func rcChallengeDraft(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox, callLog *rcCallLog) (*rcChallengeResult, error) {
 	for attempt := 0; ; attempt++ {
-		res, err := rcChallengeDraftOnce(ctx, prov, model, draft, sources, sandbox)
+		res, err := rcChallengeDraftOnce(ctx, prov, model, draft, sources, sandbox, callLog)
 		if err == nil || attempt >= rcBackoffRetries || ctx.Err() != nil || !rcTemporaryPaymentRequired(err) {
 			return res, err
 		}
