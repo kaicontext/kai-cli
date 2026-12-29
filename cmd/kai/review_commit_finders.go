@@ -13,8 +13,9 @@ package main
 //
 // The ledger records, at each merge, which finders proposed each bullet, a
 // dropped repeat crediting the bullet it repeats. Each allegation then
-// carries the distinct finders behind it, over its vote group. This is a
-// record for measurement: the gate still decides on Votes.
+// carries the distinct finders behind it, over its vote group. The gate
+// decides on Votes; with KAI_REVIEW_GATE_PROPOSERS=1 two or more distinct
+// finders pass it as well (rcProposerCorroborated).
 
 import (
 	"fmt"
@@ -138,6 +139,37 @@ func (l *rcFinderLedger) of(issue string) []string {
 		}
 	}
 	return rcSortedFinders(set)
+}
+
+// own is the finders behind issue's own bullet alone: those that proposed it
+// and those whose repeat a merge dropped into it. Unlike of it takes nothing
+// from a location, where the one bullet proposed there may be a different
+// defect.
+func (l *rcFinderLedger) own(issue string) []string {
+	if l == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	key, _ := rcFinderKey(issue)
+	for f := range l.by[key] {
+		set[f] = true
+	}
+	return rcSortedFinders(set)
+}
+
+// rcFindersLess is the finders in all that are not in part, in all's order.
+func rcFindersLess(all, part []string) []string {
+	in := map[string]bool{}
+	for _, f := range part {
+		in[f] = true
+	}
+	var out []string
+	for _, f := range all {
+		if !in[f] {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // rcFinderKeyOnly is rcFinderKey's key alone.
@@ -296,7 +328,9 @@ func rcOriginSorted(set map[string]bool) []string {
 }
 
 // rcRecordProposers sets each allegation's Proposers from the ledger: the
-// finders of its own bullet. rcCountVotes widens them to the vote group.
+// finders of its own bullet, and those credited by a location it names,
+// which LocationProposers lists apart. rcCountVotes widens both to the vote
+// group.
 // It also records the stages behind the bullet, specialists included, and
 // sets OriginStage from them; rcCountVotes widens both to the vote group.
 // Returns how many allegations the ledger knew.
@@ -308,6 +342,7 @@ func rcRecordProposers(res *rcChallengeResult, l *rcFinderLedger) int {
 	for i := range res.Allegations {
 		a := &res.Allegations[i]
 		a.Proposers = l.of(a.Issue)
+		a.LocationProposers = rcFindersLess(a.Proposers, l.own(a.Issue))
 		a.stages = l.stagesOf(a.Issue)
 		// Set here as well as in rcCountVotes, which the publish gate skips
 		// when it is off (KAI_REVIEW_PUBLISH_GATE=0): the bullet's own

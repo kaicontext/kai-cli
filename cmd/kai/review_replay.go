@@ -89,7 +89,7 @@ func rcReplayRestore(res *rcChallengeResult) {
 			a.Issue, a.Finding, a.Remedy = a.Original.Issue, a.Original.Finding, a.Original.Remedy
 			a.Original = nil
 		}
-		a.Rank, a.Votes = "", 0
+		a.Rank, a.Votes, a.RankPos = "", 0, 0
 	}
 }
 
