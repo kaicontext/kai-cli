@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/boundary"
 	"github.com/kaicontext/kai-engine/graph"
 )
 
@@ -134,11 +135,11 @@ func rcTestCoverageList(sourceFiles []string, coveringTests func(sourcePath stri
 // rcGraphCoveringTests answers which test files cover a source file from the
 // review's code graph: the tests recorded against it, and the test files
 // that import it. Nil without a graph.
-func rcGraphCoveringTests(gdb *graph.DB, root string) func(sourcePath string) []string {
+func rcGraphCoveringTests(gdb *graph.DB, root string, readable *boundary.Boundary) func(sourcePath string) []string {
 	if gdb == nil {
 		return nil
 	}
-	chain := newRCGraphChain(gdb, root)
+	chain := newRCGraphChain(gdb, root, readable)
 	return func(sourcePath string) []string {
 		covering := chain.Tests(sourcePath)
 		listed := map[string]bool{}

@@ -130,7 +130,10 @@ type rcFakeModelServer struct {
 
 	mu    sync.Mutex
 	calls []rcFakeCall
-	rng   *rand.Rand
+	// bodies is every request as it was sent, for a test that asks whether
+	// something reached a model at all.
+	bodies []string
+	rng    *rand.Rand
 }
 
 func newRcFakeModelServer(t *testing.T, sc rcFakeScenario) *rcFakeModelServer {
@@ -146,6 +149,13 @@ func (f *rcFakeModelServer) Calls() []rcFakeCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]rcFakeCall(nil), f.calls...)
+}
+
+// Bodies is every request as it was sent, in order.
+func (f *rcFakeModelServer) Bodies() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.bodies...)
 }
 
 // Models is every distinct model asked for.
@@ -249,7 +259,10 @@ func (f *rcFakeModelServer) serve(w http.ResponseWriter, r *http.Request) {
 	toolResults := 0
 	for _, m := range req.Messages {
 		if m.Role == "user" {
-			lastUser = rcFakeText(m.Content)
+			// The runner's own notes are not what the review asked.
+			if text := rcFakeText(m.Content); !strings.HasPrefix(text, "[runner: ") {
+				lastUser = text
+			}
 		}
 		if m.Role == "tool" {
 			toolResults++
@@ -267,6 +280,7 @@ func (f *rcFakeModelServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		prompt = strings.ReplaceAll(prompt, f.root, "<ROOT>")
 	}
+	f.bodies = append(f.bodies, string(raw))
 	f.calls = append(f.calls, rcFakeCall{Step: step, Model: req.Model, Tools: len(req.Tools), Messages: len(req.Messages), Fault: fault, Prompt: prompt})
 	f.mu.Unlock()
 
@@ -556,6 +570,14 @@ func (f *rcFakeModelServer) write(w http.ResponseWriter, stream bool, text strin
 func rcFakeRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	rcFakeRepoIn(t, dir, nil)
+	return dir
+}
+
+// rcFakeRepoIn is rcFakeRepo in a folder of the caller's. prepare, when not
+// nil, adds to the repository before its first commit.
+func rcFakeRepoIn(t *testing.T, dir string, prepare func()) {
+	t.Helper()
 	write := func(rel, body string) {
 		p := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -567,6 +589,9 @@ func rcFakeRepo(t *testing.T) string {
 	}
 	write(rcFakeBugFile, "package calc\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int {\n\treturn a + b\n}\n")
 	write("calc/total.go", "package calc\n\n// Total adds up xs.\nfunc Total(xs []int) int {\n\tt := 0\n\tfor _, x := range xs {\n\t\tt = Add(t, x)\n\t}\n\treturn t\n}\n")
+	if prepare != nil {
+		prepare()
+	}
 	initGitRepo(t, dir)
 	write(rcFakeBugFile, "package calc\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int {\n\treturn a - b\n}\n")
 	write("calc/total.go", "package calc\n\n// Total adds up xs.\nfunc Total(xs []int) int {\n\tt := 0\n\tfor _, x := range xs[1:] {\n\t\tt = Add(t, x)\n\t}\n\treturn t\n}\n")
@@ -576,7 +601,6 @@ func rcFakeRepo(t *testing.T) string {
 	if err := runCapture(nil, nil); err != nil {
 		t.Fatalf("capture: %v", err)
 	}
-	return dir
 }
 
 // rcFakeReviewEnv points the review at f and clears every setting a test

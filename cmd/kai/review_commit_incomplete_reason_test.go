@@ -141,7 +141,7 @@ func TestRunFailureSentenceIsTheOneTheServerReads(t *testing.T) {
 // agent.Run returns (nil, err) when it fails before its first turn; reporting
 // that must not panic, or the run emits nothing at all.
 func TestRunFailureWithNoResult(t *testing.T) {
-	inc := rcRunFailure("m", nil, errors.New("agent: Provider required"), time.Second, "")
+	inc := rcRunFailure("m", nil, errors.New("agent: Provider required"), time.Second, "", nil)
 	if inc == nil || inc.RunCategory != "other" || inc.Turns != 0 {
 		t.Errorf("rcRunFailure(nil res) = %+v", inc)
 	}

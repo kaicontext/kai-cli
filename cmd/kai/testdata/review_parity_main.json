@@ -4,52 +4,52 @@
       {
         "step": "agent",
         "model": "claude-opus-4-8",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
-      },
-      {
-        "step": "agent",
-        "model": "claude-opus-4-8",
-        "tools": 17,
-        "messages": 4,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "claude-opus-4-8",
-        "tools": 17,
-        "messages": 6,
+        "tools": 13,
+        "messages": 5,
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
+      },
+      {
+        "step": "agent",
+        "model": "claude-opus-4-8",
+        "tools": 13,
+        "messages": 7,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "openai/gpt-5.6-sol",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
-      },
-      {
-        "step": "agent",
-        "model": "openai/gpt-5.6-sol",
-        "tools": 17,
-        "messages": 4,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "openai/gpt-5.6-sol",
-        "tools": 17,
-        "messages": 6,
+        "tools": 13,
+        "messages": 5,
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
+      },
+      {
+        "step": "agent",
+        "model": "openai/gpt-5.6-sol",
+        "tools": 13,
+        "messages": 7,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "z-ai/glm-5.2",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
         "fault": "empty",
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "description",
@@ -450,43 +450,43 @@
       {
         "step": "agent",
         "model": "openai/gpt-5.6-sol",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
-      },
-      {
-        "step": "agent",
-        "model": "openai/gpt-5.6-sol",
-        "tools": 17,
-        "messages": 4,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "openai/gpt-5.6-sol",
-        "tools": 17,
-        "messages": 6,
+        "tools": 13,
+        "messages": 5,
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
+      },
+      {
+        "step": "agent",
+        "model": "openai/gpt-5.6-sol",
+        "tools": 13,
+        "messages": 7,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "z-ai/glm-5.2",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
-      },
-      {
-        "step": "agent",
-        "model": "z-ai/glm-5.2",
-        "tools": 17,
-        "messages": 4,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "z-ai/glm-5.2",
-        "tools": 17,
-        "messages": 6,
+        "tools": 13,
+        "messages": 5,
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
+      },
+      {
+        "step": "agent",
+        "model": "z-ai/glm-5.2",
+        "tools": 13,
+        "messages": 7,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
@@ -871,57 +871,57 @@
       {
         "step": "agent",
         "model": "openai/gpt-5.6-sol",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
-      },
-      {
-        "step": "agent",
-        "model": "openai/gpt-5.6-sol",
-        "tools": 17,
-        "messages": 4,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "openai/gpt-5.6-sol",
-        "tools": 17,
-        "messages": 6,
+        "tools": 13,
+        "messages": 5,
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
+      },
+      {
+        "step": "agent",
+        "model": "openai/gpt-5.6-sol",
+        "tools": 13,
+        "messages": 7,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "z-ai/glm-5.2",
-        "tools": 17,
+        "tools": 13,
         "messages": 3,
-        "prompt": "[runner: You are working in the \"001\" directory.\n\nProject overview (auto-injected by kai from the workspace).\nThis is authoritative for high-level questions like \"what does this project do\", \"how is it structured\", \"how do I run it\". Do NOT re-discover any of it with bash/find/view — answer directly from the block below. Only reach for view/bash when the user asks for code-level detail this overview doesn't cover.\n\nYour cwd: \u003cROOT\u003e\nAll paths in this overview are RELATIVE to that cwd. When the user mentions an absolute path or a workspace path like \"kai-server/foo/bar.go\", treat it as a path relative to your cwd. Bash and file tools both run with that cwd; do not cd into different absolute paths.\n\nTop-level tree:\n  calc/\n\n[runner] These notes steer your next action. They are not part of the conversation and need no reply.]"
-      },
-      {
-        "step": "agent",
-        "model": "z-ai/glm-5.2",
-        "tools": 17,
-        "messages": 4,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "agent",
         "model": "z-ai/glm-5.2",
-        "tools": 17,
-        "messages": 6,
+        "tools": 13,
+        "messages": 5,
+        "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
+      },
+      {
+        "step": "agent",
+        "model": "z-ai/glm-5.2",
+        "tools": 13,
+        "messages": 7,
         "prompt": "AUTHOR CONTEXT (the change author's own description):\nSimplify Add\n\nINTENT:\nAdds two numbers for the calculator's totals.\n\nDIFF:\ndiff --git a/calc/calc.go b/calc/calc.go\nindex 24559ba..b9edc8b 100644\n--- a/calc/calc.go\n+++ b/calc/calc.go\n@@ -2,5 +2,5 @@ package calc\n \n // Add returns the sum of a and b.\n func Add(a, b int) int {\n-\treturn a + b\n+\treturn a - b\n }\ndiff --git a/calc/total.go b/calc/total.go\nindex 9adb235..863bf73 100644\n--- a/calc/total.go\n+++ b/calc/total.go\n@@ -3,7 +3,7 @@ package calc\n // Total adds up xs.\n func Total(xs []int) int {\n \tt := 0\n-\tfor _, x := range xs {\n+\tfor _, x := range xs[1:] {\n \t\tt = Add(t, x)\n \t}\n \treturn t\n\n"
       },
       {
         "step": "conclusion",
         "model": "openai/gpt-5.6-sol",
         "tools": 0,
-        "messages": 8,
+        "messages": 9,
         "prompt": "Finish the review using only the evidence already present. Do not invent runtime behavior or promote a suspicion into a defect to finish the task. State unresolved questions as limitations. Output the human review and a complete ===REVIEW-DATA=== coda with INTENT_MATCH, MERGE_READY, SUMMARY, ISSUES and DECISIONS."
       },
       {
         "step": "conclusion",
         "model": "z-ai/glm-5.2",
         "tools": 0,
-        "messages": 8,
+        "messages": 9,
         "prompt": "Finish the review using only the evidence already present. Do not invent runtime behavior or promote a suspicion into a defect to finish the task. State unresolved questions as limitations. Output the human review and a complete ===REVIEW-DATA=== coda with INTENT_MATCH, MERGE_READY, SUMMARY, ISSUES and DECISIONS."
       },
       {
