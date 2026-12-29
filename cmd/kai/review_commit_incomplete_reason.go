@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/boundary"
 	"github.com/kaicontext/kai-engine/provider"
 )
 
@@ -124,7 +125,7 @@ func rcFailureCategory(err error) string {
 // rcRunFailure is the account of a review run that failed outright. res may be
 // nil: agent.Run returns (nil, err) when it fails before its first turn, and a
 // panic here would emit nothing, the very failure this exists to prevent.
-func rcRunFailure(model string, res *agent.Result, err error, elapsed time.Duration, root string) *rcIncomplete {
+func rcRunFailure(model string, res *agent.Result, err error, elapsed time.Duration, root string, readable *boundary.Boundary) *rcIncomplete {
 	inc := &rcIncomplete{
 		Model:       model,
 		Elapsed:     elapsed,
@@ -134,7 +135,7 @@ func rcRunFailure(model string, res *agent.Result, err error, elapsed time.Durat
 	if res != nil {
 		inc.FinishReason = string(res.FinishReason)
 		inc.Turns = rcTurns(res.Transcript)
-		inc.FilesRead = rcFilesRead(res.Transcript, root)
+		inc.FilesRead = rcFilesRead(res.Transcript, root, readable)
 	}
 	return inc
 }

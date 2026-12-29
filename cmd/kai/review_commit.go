@@ -20,6 +20,7 @@ import (
 	"kai/internal/config"
 
 	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/boundary"
 	"github.com/kaicontext/kai-engine/finding"
 	"github.com/kaicontext/kai-engine/gitio"
 	"github.com/kaicontext/kai-engine/message"
@@ -357,9 +358,25 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// A fast run in a captured repo still uses the project's kai dir (config,
 	// credentials) and its root (identifier lookups); an uncaptured one falls
 	// back to main.go's cwd resolve and the cwd.
-	set, outcome := projects.Discover(cwd)
+	discoverFrom := cwd
+	if !fast {
+		discoverFrom = rcOnDiskPath(cwd)
+	}
+	set, outcome := projects.Discover(discoverFrom)
+	// What the grounded review may read (review_commit_scope.go); nil, no
+	// limit, on the fast pass, whose model opens no files.
+	var readable *boundary.Boundary
 	switch {
 	case outcome == projects.OutcomeRootsFound:
+		if !fast {
+			reviewed, folders, err := rcReviewFolders(set, rcWorktreeRoot(cwd))
+			if err != nil {
+				return err
+			}
+			defer folders.Close()
+			fmt.Fprint(os.Stderr, rcLeftOutNote(set, reviewed))
+			set, readable = reviewed, folders
+		}
 		if err := set.Open(); err != nil {
 			return fmt.Errorf("opening projects: %w", err)
 		}
@@ -656,9 +673,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// When the code has not changed, only what the base changed
 			// under it that it calls.
 			if !rcReReviewUnchanged(rcPriorFromEnv(), rcPathsOf(files), rcChangedSince) {
-				chain = rcReReviewRelated(rcPriorFromEnv(), focus, asGraphDB(set.Primary().DB), set.Primary().Path)
+				chain = rcReReviewRelated(rcPriorFromEnv(), focus, asGraphDB(set.Primary().DB), set.Primary().Path, readable)
 			} else {
-				chain = rcReCheckBaseChain(rcPriorFromEnv(), rcPathsOf(files), asGraphDB(set.Primary().DB), set.Primary().Path)
+				chain = rcReCheckBaseChain(rcPriorFromEnv(), rcPathsOf(files), asGraphDB(set.Primary().DB), set.Primary().Path, readable)
 			}
 		}
 		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain))
@@ -676,7 +693,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		// The graph is asked only when the lane is on.
 		var coveringTests func(sourcePath string) []string
 		if testPackOn {
-			coveringTests = rcGraphCoveringTests(asGraphDB(set.Primary().DB), set.Primary().Path)
+			coveringTests = rcGraphCoveringTests(asGraphDB(set.Primary().DB), set.Primary().Path, readable)
 		}
 		testLane := newRcTestLane(testPackOn, rcTestLaneConfig{
 			FinderModel:     stageModels[rcStageSpecTests],
@@ -690,7 +707,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			RawDiff:         rawDiff,
 			RunAgent:        rcRunAgent,
 		})
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane)
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, readable, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane)
 		if err != nil {
 			return err
 		}
@@ -1122,7 +1139,9 @@ func rcRepoHeader(repo string) string {
 // focus, when not nil, is a re-review's files to read again
 // (review_commit_rescope.go): the turn budget and the coverage gate are sized
 // to it rather than to every changed file.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane) (string, *rcIncomplete, error) {
+//
+// readable limits every file the review opens (review_commit_scope.go).
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary.Boundary, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1223,7 +1242,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	var npmSrc []rcNpmSource
 	if deps := rcChangedNpmDeps(diff); len(deps) > 0 {
 		phase := time.Now()
-		npmSrc = rcFetchNpmSources(ctx, primary.Path, deps)
+		npmSrc = rcFetchNpmSources(ctx, primary.Path, deps, readable)
 		user.WriteString(rcNpmSourceBlock(npmSrc))
 		fmt.Fprintf(os.Stderr, "  npm packages: %d of %d read (%s)\n", len(npmSrc), len(deps), time.Since(phase).Round(time.Millisecond))
 	}
@@ -1246,7 +1265,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// structure. Best-effort — an empty body just skips injection.
 	var injected string
 	if gdb != nil {
-		injected = planner.BuildInjectedContext(user.String(), gdb, planner.LoadCommandIndex(primary.Path))
+		injected = planner.BuildInjectedContext(user.String(), gdb, planner.LoadCommandIndexIn(readable, primary.Path))
 	}
 
 	// Session + run-log plumbing so the review shows up in `kai run summary`
@@ -1266,9 +1285,12 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	opts := agent.Options{
 		Projects:  set,
 		Workspace: primary.Path,
-		Provider:  prov,
-		Model:     model,
-		Graph:     gdb,
+		// Every finder, the coverage gate and the test lane copy these options,
+		// so all of them read within it.
+		Boundary: readable,
+		Provider: prov,
+		Model:    model,
+		Graph:    gdb,
 		// The harness's review lane: prepends the review-mode system prompt,
 		// scopes graph context to changed functions, and whitelists the
 		// read-only tool set (+ kai_impact / kai_diff). ReadOnly is belt and
@@ -1370,7 +1392,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// than let it bill to its deadline (Kai's review of #188).
 		rcStopSecondFinder(second)
 		rcStopSpecialists(specialists)
-		return "", rcRunFailure(model, res, err, time.Since(started), primary.Path), nil
+		return "", rcRunFailure(model, res, err, time.Since(started), primary.Path, readable), nil
 	}
 	fmt.Fprintln(os.Stderr)
 	// A failover holds for the rest of this run: the coverage gate and the
@@ -1385,7 +1407,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		FinishReason: string(res.FinishReason),
 		Elapsed:      time.Since(started),
 		Turns:        rcTurns(res.Transcript),
-		FilesRead:    rcFilesRead(res.Transcript, primary.Path),
+		FilesRead:    rcFilesRead(res.Transcript, primary.Path, readable),
 		Views:        rcViews(res.Transcript),
 	}
 	raw := rcRestoreCodaMarker(strings.TrimSpace(res.FinalText))
@@ -1466,7 +1488,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 				// grounded run rather than silently never firing.
 				inc.Elapsed = time.Since(started)
 				inc.Turns = rcTurns(res2.Transcript)
-				inc.FilesRead = rcMergeFilesRead(inc.FilesRead, rcFilesRead(res2.Transcript, primary.Path))
+				inc.FilesRead = rcMergeFilesRead(inc.FilesRead, rcFilesRead(res2.Transcript, primary.Path, readable))
 				transcript = res2.Transcript
 				// Adopt the second answer only when it is a WHOLE review. A
 				// second pass that ran out of turns mid-write can carry the
@@ -2130,7 +2152,7 @@ func rcCoverageOf(inc *rcIncomplete) *rcCoverage {
 // is kept, because the cost is asymmetric: an extra entry slightly overstates
 // what was read, while a wrongly dropped one makes changedFilesNotListed
 // accuse the review of skipping a file it actually opened.
-func rcFilesRead(transcript []message.Message, root string) []string {
+func rcFilesRead(transcript []message.Message, root string, readable *boundary.Boundary) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range transcript {
@@ -2151,7 +2173,7 @@ func rcFilesRead(transcript []message.Message, root string) []string {
 					continue
 				}
 				seen[p] = true
-				if rcIsDir(root, p) {
+				if rcIsDir(root, p, readable) {
 					continue
 				}
 				out = append(out, p)
@@ -2167,7 +2189,7 @@ func rcFilesRead(transcript []message.Message, root string) []string {
 // Answers only what the filesystem confirms: a stat that fails, for any reason,
 // is not a directory as far as this is concerned. See rcFilesRead for why the
 // uncertain case keeps the entry rather than dropping it.
-func rcIsDir(root, p string) bool {
+func rcIsDir(root, p string, readable *boundary.Boundary) bool {
 	full := p
 	if !filepath.IsAbs(full) {
 		if root == "" {
@@ -2175,7 +2197,7 @@ func rcIsDir(root, p string) bool {
 		}
 		full = filepath.Join(root, p)
 	}
-	fi, err := os.Stat(full)
+	fi, err := readable.Stat(full)
 	return err == nil && fi.IsDir()
 }
 

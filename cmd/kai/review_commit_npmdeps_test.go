@@ -95,17 +95,17 @@ func TestNpmVersionPrefersTheLockfileAndWalksUp(t *testing.T) {
 		}
 	}
 	write("package.json", `{"dependencies":{"@falkordb/ui":"^0.3.0","local":"workspace:*"}}`)
-	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "@falkordb/ui"); v != "^0.3.0" {
+	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "@falkordb/ui", nil); v != "^0.3.0" {
 		t.Errorf("range from package.json = %q", v)
 	}
-	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "local"); v != "" {
+	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "local", nil); v != "" {
 		t.Errorf("a workspace: dependency is not fetchable, got %q", v)
 	}
 	write("package-lock.json", `{"packages":{"node_modules/@falkordb/ui":{"version":"0.3.0"}}}`)
-	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "@falkordb/ui"); v != "0.3.0" {
+	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "@falkordb/ui", nil); v != "0.3.0" {
 		t.Errorf("exact version from the lockfile = %q", v)
 	}
-	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "absent"); v != "" {
+	if v := rcNpmVersion(root, "components/ui/drawer.tsx", "absent", nil); v != "" {
 		t.Errorf("a package the repo does not pin = %q", v)
 	}
 }
@@ -145,7 +145,7 @@ func TestFetchNpmSourcesReadsTheDeclaredTypes(t *testing.T) {
 		{Pkg: "@falkordb/ui", Files: []string{"components/ui/drawer.tsx"}, Names: []string{"DrawerContent"}},
 		{Pkg: "big", Files: []string{"a.ts"}, Names: []string{"Wanted"}},
 		{Pkg: "unpinned", Files: []string{"a.ts"}},
-	})
+	}, nil)
 	if len(got) != 2 {
 		t.Fatalf("read %d packages, want 2 (the unpinned one skipped)", len(got))
 	}

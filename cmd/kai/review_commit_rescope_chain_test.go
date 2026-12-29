@@ -405,7 +405,7 @@ func TestReCheckBaseChain(t *testing.T) {
 	}
 	// Chaining off.
 	t.Setenv("KAI_REVIEW_RESCOPE_CHAIN", "off")
-	if c := rcReCheckBaseChain(prior, []string{"pr.go"}, nil, ""); c != nil {
+	if c := rcReCheckBaseChain(prior, []string{"pr.go"}, nil, "", nil); c != nil {
 		t.Errorf("chaining off: %+v", c)
 	}
 }
@@ -470,7 +470,7 @@ func TestReCheckBaseChain_RealRepo(t *testing.T) {
 			if !rcReReviewUnchanged(prior, pr, rcGitPRChangedSince) {
 				t.Fatal("no edits of the pull request's own, not read as a re-check")
 			}
-			if got := rcReCheckBaseChain(prior, pr, nil, ""); !reflect.DeepEqual(got, tc.want) {
+			if got := rcReCheckBaseChain(prior, pr, nil, "", nil); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("chain = %+v, want %+v", got, tc.want)
 			}
 		})
