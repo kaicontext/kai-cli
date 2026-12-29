@@ -89,12 +89,19 @@ var (
 	rcLockSource      = regexp.MustCompile(`(?i)resolved|tarball:`)
 )
 
-// rcDropUnreviewable rewrites a unified diff for the reviewer: lockfiles cut
-// to their version and source lines, omitted files reduced to a one-line note,
-// everything else unchanged.
+// rcDropUnreviewable is rcRenderReviewDiff's text.
 func rcDropUnreviewable(diff string) string {
+	text, _ := rcRenderReviewDiff(diff)
+	return text
+}
+
+// rcRenderReviewDiff rewrites a unified diff for the reviewer: lockfiles cut
+// to their version and source lines, omitted files reduced to a one-line note,
+// everything else unchanged. sections says where each file's part is in text
+// and whether it was reduced (review_commit_finder_files.go).
+func rcRenderReviewDiff(diff string) (text string, sections []rcDiffSection) {
 	if !strings.Contains(diff, "diff --git ") {
-		return diff
+		return diff, nil
 	}
 	var b strings.Builder
 	b.Grow(len(diff))
@@ -115,15 +122,26 @@ func rcDropUnreviewable(diff string) string {
 	}
 	bump := rcVendorBump(paths)
 
+	sections = make([]rcDiffSection, len(secs))
 	for i, sec := range secs {
-		if paths[i] == "" {
-			rcWriteLines(&b, sec)
-			continue
+		section := &sections[i]
+		section.Path, section.Deleted = rcSectionFile(sec)
+		section.Start = b.Len()
+		if rcHasBinaryLine(sec) {
+			section.Reduced = rcFinderCutBinary
 		}
-		switch rcFileKindOf(paths[i], bump) {
+		kind := rcFileReview
+		if paths[i] != "" {
+			kind = rcFileKindOf(paths[i], bump)
+		}
+		switch kind {
 		case rcFileLockSummary:
+			section.Reduced = rcFinderCutLockfile
 			rcWriteLockSummary(&b, sec)
 		case rcFileOmit:
+			if section.Reduced == "" {
+				section.Reduced = rcFinderCutGenerated
+			}
 			rcWriteLines(&b, sec[:1])
 			// A binary section has only a "Binary files ... differ" line to count.
 			if n := rcChangedLines(sec[1:]); n > 0 || !rcHasBinaryLine(sec) {
@@ -134,8 +152,9 @@ func rcDropUnreviewable(diff string) string {
 		default:
 			rcWriteLines(&b, sec)
 		}
+		section.End = b.Len()
 	}
-	return b.String()
+	return b.String(), sections
 }
 
 var rcLockHunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)`)

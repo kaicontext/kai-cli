@@ -57,6 +57,50 @@ func TestRecentTurnsForTriage_PicksLastUserAssistantOnly(t *testing.T) {
 	}
 }
 
+// The runner saves its own notes with the user's role. They must not take
+// the place of what the user and the assistant said.
+func TestRecentTurnsForTriage_SkipsRunnerMessages(t *testing.T) {
+	store := openTestSessionStore(t)
+	sess, err := session.New(store, "chat", "/tmp/work", "model")
+	if err != nil {
+		t.Fatalf("new session: %v", err)
+	}
+	say := func(role, text string) message.Message {
+		turn := message.Message{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: text}}}
+		if role == "assistant" {
+			turn.Role = message.RoleAssistant
+		}
+		return turn
+	}
+	for _, turn := range []message.Message{
+		say("user", "add a dark mode switch"),
+		say("user", "[runner: Files in scope (kai graph):\n- TitleBar.svelte — no inbound edges]"),
+		say("assistant", "Added the switch to the title bar."),
+		say("user", "the log says [runner: ok], is that fine?"),
+		say("user", "[runner: 4 turns left]"),
+		say("user", "[runner] BUDGET WARNING: 2 turns remaining."),
+		say("user", "[Kai harness reminder — automatic, NOT a message from the user] Re-issue the call."),
+		say("assistant", "Yes, that line is harmless."),
+	} {
+		if err := sess.AppendMessage(turn, 0, 0); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+	services := &PlannerServices{
+		OrchestratorCfg: orchestrator.Config{AgentSessionStore: store},
+	}
+	got := strings.Join(recentTurnsForTriage(services, sess.ID), "\n")
+	want := strings.Join([]string{
+		"user: add a dark mode switch",
+		"assistant: Added the switch to the title bar.",
+		"user: the log says [runner: ok], is that fine?",
+		"assistant: Yes, that line is harmless.",
+	}, "\n")
+	if got != want {
+		t.Errorf("recent turns:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // TestRecentTurnsForTriage_NilSafe — missing session, empty id, or
 // nil store all return nil so triage falls back to its prior
 // stateless behavior cleanly.

@@ -4,8 +4,8 @@
 // The architecture: every TUI render-an-error site converts the
 // raw Go error to a UserError via Classify(), then the renderer
 // shows ONLY the UserError's user-facing fields. The raw error
-// is logged to .kai/errors.log + reported to telemetry, never
-// to the screen.
+// is logged to .kai/errors.log, never to the screen. Telemetry
+// gets the error's category and nothing else (report.go).
 //
 // This exists because raw errors leak implementation details
 // users can't act on ("object store is missing blobs the
@@ -41,13 +41,15 @@ const (
 
 // UserError is what the renderer sees. The classifier translates
 // a raw Go error into one of these. The raw form is preserved in
-// LogContext for the local log + telemetry, never shown to the
-// user directly.
+// LogContext for the local log, never shown to the user directly
+// and never sent to telemetry.
 type UserError struct {
 	// Kind is the stable taxonomy id (e.g. "preflight.missing_blobs",
 	// "api.cap_exceeded", "internal.unknown"). Used for
 	// telemetry grouping and for the registry of known patterns.
-	// New kinds get added by appending to the rules slice.
+	// New kinds get added by appending to the rules slice, and to
+	// the list in api/telemetry/error_report.go: a kind missing from
+	// that list is reported as internal.unknown.
 	Kind string
 
 	// Headline is the one-line lede the user reads first. Friendly,
@@ -76,13 +78,13 @@ type UserError struct {
 	AutoRepair func() error
 
 	// LogContext is the raw error message + any structured
-	// breadcrumbs for the local log and telemetry. NEVER shown to
-	// the user — that's the whole point of the classifier.
+	// breadcrumbs for the local log. NEVER shown to the user —
+	// that's the whole point of the classifier — and never sent to
+	// telemetry: it can hold paths, code or credentials.
 	LogContext string
 
-	// Context carries additional structured fields for telemetry
-	// (mode, tool name, turn number, etc.). Whitelisted to avoid
-	// accidentally shipping PII.
+	// Context carries additional structured fields for the local log
+	// (mode, tool name, turn number, etc.). Never sent to telemetry.
 	Context map[string]any
 }
 
@@ -109,8 +111,8 @@ func Classify(err error) UserError {
 		// command never landed and the suggestion is stripped.)
 		Action:   "Type `/copy 4` to put the last few blocks on your clipboard and share them in a bug report.",
 		Severity: Block,
-		// LogContext carries the raw form for the local log AND
-		// PostHog. Never shown to the user via the renderer; the
+		// LogContext carries the raw form for the local log only.
+		// Never shown to the user via the renderer; the
 		// renderer only reads the headline/detail/action.
 		LogContext: err.Error(),
 	}

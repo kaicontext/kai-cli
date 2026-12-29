@@ -23,7 +23,7 @@ func TestDiffCutNamesTheFilesLeftOut(t *testing.T) {
 	raw := rcTestDiff(100, "web/app.min.js", "a.go", "b.go", "c.go")
 	reviewable := rcDropUnreviewable(raw)
 	limit := strings.Index(reviewable, "diff --git a/b.go") + 80
-	given, _ := rcSplitCommitDiff(raw, limit)
+	given, _, _ := rcSplitCommitDiff(raw, limit)
 	cut := rcReviewDiffCut(raw, given)
 	want := rcDiffCut{For: rcDiffCutReview, Bytes: len(reviewable), Kept: limit,
 		Unreviewable: []string{"web/app.min.js"}, Cut: []string{"c.go"}, Partly: "b.go"}
@@ -31,7 +31,7 @@ func TestDiffCutNamesTheFilesLeftOut(t *testing.T) {
 		t.Errorf("review cut = %+v, want %+v", cut, want)
 	}
 
-	whole, _ := rcSplitCommitDiff(raw, 1<<20)
+	whole, _, _ := rcSplitCommitDiff(raw, 1<<20)
 	if cut := rcReviewDiffCut(raw, whole); cut.Kept != cut.Bytes || cut.Cut != nil || cut.Partly != "" || !reflect.DeepEqual(cut.Unreviewable, []string{"web/app.min.js"}) {
 		t.Errorf("an uncut diff = %+v", cut)
 	}

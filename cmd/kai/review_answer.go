@@ -19,6 +19,11 @@ package main
 // The answer ends with what the model now thinks of the finding: it stands,
 // it is withdrawn, or the question does not settle it. A person who shows the
 // finding is wrong gets told so in words, and the job gets a field to act on.
+//
+// The same job also runs a task the control plane names instead of a reply:
+// an input with its own system prompt and user turn, answered as written
+// (review_answer_task.go), or a review summary to return as the shape of the
+// code (review_answer_summary.go).
 
 import (
 	"context"
@@ -85,6 +90,17 @@ type rcAnswerInput struct {
 	// clone.
 	Base string `json:"base,omitempty"`
 	Head string `json:"head"`
+	// Task, System, MaxTokens and NoLookups make this a task instead of a
+	// reply to a finding (review_answer_task.go).
+	Task      string `json:"task,omitempty"`
+	System    string `json:"system,omitempty"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
+	NoLookups bool   `json:"no_lookups,omitempty"`
+	// Summary makes the task a review summary to return as the shape of the
+	// code, and Commit names the commit that review read
+	// (review_answer_summary.go).
+	Summary *rcSummary `json:"summary,omitempty"`
+	Commit  string     `json:"commit,omitempty"`
 }
 
 // rcAnswerOutput is what the command writes.
@@ -132,6 +148,9 @@ func rcSplitStance(reply string) (answer, stance string) {
 // rcAnswerPrompt is the first user turn: the finding, the thread, then the
 // reply to answer.
 func rcAnswerPrompt(input rcAnswerInput) (string, error) {
+	if input.isTask() {
+		return rcAnswerTaskPrompt(input)
+	}
 	var prompt strings.Builder
 	prompt.WriteString("THE FINDING YOU POSTED")
 	if input.File != "" {
@@ -170,11 +189,15 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 	if err != nil {
 		return nil, err
 	}
+	settings := rcAnswerSettingsFor(input)
 	ctx = rcCostStage(ctx, rcStageAnswer)
-	ctx, cancel := context.WithTimeout(ctx, rcAnswerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, settings.timeout)
 	defer cancel()
 
 	lookupTools := []tools.ToolInfo{rcRepoViewToolInfo(), rcRepoGrepToolInfo()}
+	if !settings.lookups {
+		lookupTools = nil
+	}
 	msgs := []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: prompt}}}}
 	effort := rcStageEffort(rcStageAnswer)
 	lookups := 0
@@ -183,8 +206,8 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 		if lookups >= rcAnswerMaxLookups {
 			available = nil
 		}
-		maxTokens := rcTokensFor(rcAnswerMaxTokens, effort)
-		resp, answered, err := rcSendAnswer(ctx, prov, provider.Request{Model: model, System: rcAnswerSystem, Messages: msgs, Tools: available, MaxTokens: maxTokens, ReasoningEffort: effort})
+		maxTokens := rcTokensFor(settings.maxTokens, effort)
+		resp, answered, err := rcSendAnswer(ctx, prov, provider.Request{Model: model, System: settings.system, Messages: msgs, Tools: available, MaxTokens: maxTokens, ReasoningEffort: effort})
 		if err != nil {
 			return nil, fmt.Errorf("answer call: %w", err)
 		}
@@ -197,7 +220,7 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 			if !isCall {
 				continue
 			}
-			if lookups >= rcAnswerMaxLookups || (call.Name != "kai_view" && call.Name != "kai_grep") {
+			if !settings.lookups || lookups >= rcAnswerMaxLookups || (call.Name != "kai_view" && call.Name != "kai_grep") {
 				results = append(results, message.ToolResult{ToolCallID: call.ID, Name: call.Name, Content: fmt.Sprintf("%s is not available. Answer now from what you have read.", call.Name), IsError: true})
 				continue
 			}
@@ -212,6 +235,11 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 		}
 		if len(results) == 0 {
 			answer, stance := rcSplitStance(rcResponseText(resp))
+			if input.isTask() {
+				// A task's answer is returned as written; its stance says
+				// which task wrote it.
+				answer, stance = strings.TrimSpace(rcResponseText(resp)), rcAnswerTaskStance(input.Task)
+			}
 			if answer == "" {
 				return nil, errors.New("the model answered nothing")
 			}
@@ -228,6 +256,32 @@ func rcAnswerFinding(ctx context.Context, prov provider.Provider, model string, 
 // the review stages.
 func rcSendAnswer(ctx context.Context, prov provider.Provider, req provider.Request) (provider.Response, string, error) {
 	return rcSendOnSet(ctx, prov, req, rcStageOf(ctx), nil)
+}
+
+// rcRunAnswerSummary runs a summary task against this clone: samples are
+// read at the commit the review read, and the rewrite is one model call with
+// no lookups.
+func rcRunAnswerSummary(ctx context.Context, prov provider.Provider, model string, repo *rcRepo, head string, input rcAnswerInput) (*rcAnswerOutput, error) {
+	resolve := func(revision string) (string, error) {
+		out, err := exec.Command("git", "rev-parse", "--verify", "--quiet", "--end-of-options", revision+"^{commit}").Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	readLines := func(string) ([]string, bool) { return nil, false }
+	if commit, ok := rcSummaryCommit(input.Commit, head, resolve); ok {
+		readLines = func(file string) ([]string, bool) { return rcFileLines(commit, file) }
+	} else {
+		fmt.Fprintf(os.Stderr, "  summary: the reviewed commit %q is not in this clone, so no code is sampled\n", input.Commit)
+	}
+	ask := func(ctx context.Context, prompt string) (string, string, error) {
+		rewriteInput := input
+		rewriteInput.Question, rewriteInput.NoLookups = prompt, true
+		answered, err := rcAnswerFinding(ctx, prov, model, repo, rewriteInput)
+		if err != nil {
+			return "", "", err
+		}
+		return answered.Answer, answered.Model, nil
+	}
+	return rcAnswerSummary(ctx, ask, readLines, input)
 }
 
 func rcAnswerBaseCommit(base string) (string, error) {
@@ -272,7 +326,7 @@ var reviewAnswerCmd = &cobra.Command{
 }
 
 func init() {
-	reviewAnswerCmd.Flags().StringVar(&answerInputPath, "input", "", "JSON file with the question, the finding and the reviewed commit")
+	reviewAnswerCmd.Flags().StringVar(&answerInputPath, "input", "", "JSON file with the reviewed commit and either a question about a finding or a task")
 	reviewAnswerCmd.Flags().StringVar(&answerOutputPath, "out", "", "write the answer JSON here instead of standard output")
 	reviewAnswerCmd.Flags().StringVar(&answerModel, "model", "", "answer with this model instead of the profile's fact-check model")
 	rootCmd.AddCommand(reviewAnswerCmd)
@@ -290,8 +344,8 @@ func runReviewAnswer(cmd *cobra.Command, _ []string) error {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return fmt.Errorf("reading %s: %w", answerInputPath, err)
 	}
-	if strings.TrimSpace(input.Question) == "" || strings.TrimSpace(input.Finding) == "" {
-		return fmt.Errorf("%s needs a question and a finding", answerInputPath)
+	if err := rcValidateAnswerInput(input); err != nil {
+		return fmt.Errorf("%s: %w", answerInputPath, err)
 	}
 	var headOut []byte
 	if strings.HasPrefix(strings.TrimSpace(input.Head), "-") {
@@ -326,7 +380,13 @@ func runReviewAnswer(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	repo := rcNewRepo(baseHash, hash, hash)
-	output, err := rcAnswerFinding(ctx, prov, rcAnswerModel(answerModel, reviewModel), repo, input)
+	model := rcAnswerModel(answerModel, reviewModel)
+	var output *rcAnswerOutput
+	if input.Summary != nil {
+		output, err = rcRunAnswerSummary(ctx, prov, model, repo, hash, input)
+	} else {
+		output, err = rcAnswerFinding(ctx, prov, model, repo, input)
+	}
 	if err != nil {
 		return err
 	}
