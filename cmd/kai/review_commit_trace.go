@@ -304,6 +304,9 @@ type rcTrace struct {
 	candidates   []*rcCandidate
 	counts       map[string]int
 	publications []rcPublication
+	// checkOnly: the trace of a review-recheck run, which has only the
+	// check (newRcCheckTrace).
+	checkOnly bool
 }
 
 func newRcTrace(readFile func(path string) ([]string, bool)) *rcTrace {

@@ -52,8 +52,11 @@ const (
 )
 
 // Where a candidate's history ends: published, or the stage that stopped it.
+// In a review-recheck run, which has only the check, what the check
+// supported ends at supported (review_recheck_trace.go).
 const (
 	rcEndPublished   = "published"
+	rcEndSupported   = "supported"
 	rcEndUnaccounted = "unaccounted"
 )
 
@@ -635,7 +638,11 @@ func (t *rcTrace) finish(res *rcChallengeResult) {
 			}
 			candidate.end = rcFinalStage(*allegation, candidate.speculative)
 			event := rcTraceEvent{Stage: rcEventFinal, Action: "stopped at " + candidate.end, Details: map[string]any{"status": allegation.Status, "reason": allegation.Reason}}
-			if candidate.end == rcEndPublished {
+			switch {
+			case candidate.end == rcEndPublished && t.checkOnly:
+				candidate.end = rcEndSupported
+				event.Action = "supported by the check, the last stage a recheck runs"
+			case candidate.end == rcEndPublished:
 				event = rcPublishedEvent(published[allegation.ID])
 			}
 			candidate.add(event)

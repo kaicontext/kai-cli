@@ -15,6 +15,9 @@ package main
 // inside a clone of the reviewed repository that has the commit. Without it
 // the check would see less than it did, and the command refuses unless
 // --no-repo says that is intended.
+//
+// With KAI_REVIEW_TRACE=1 each run also records what a review's bundle
+// records for the check (review_recheck_trace.go).
 
 import (
 	"context"
@@ -70,6 +73,12 @@ type rcRecheckRun struct {
 	Seconds     float64            `json:"seconds"`
 	Error       string             `json:"error,omitempty"`
 	Allegations []rcRecheckVerdict `json:"allegations,omitempty"`
+	// Challenge and Calls are the run's check and model calls as a review's
+	// bundle carries them, only with KAI_REVIEW_TRACE=1
+	// (review_recheck_trace.go). A run that failed has calls but no
+	// challenge.
+	Challenge *rcChallengeResult `json:"challenge,omitempty"`
+	Calls     []rcModelCall      `json:"calls,omitempty"`
 }
 
 type rcRecheckOut struct {
@@ -134,31 +143,45 @@ func rcRecheckProfile(model, effort string) {
 }
 
 // rcRecheckOnce runs the check once on in, as the review ran it, and applies
-// the sweep's withholding the review applied after it.
-func rcRecheckOnce(ctx context.Context, prov provider.Provider, model string, in *rcCheckInput, repo bool) (*rcChallengeResult, error) {
-	if repo && in.Hash != "" {
-		ctx = rcWithRepo(ctx, &rcRepo{hash: in.Hash, changed: in.Changed})
-	}
-	res, err := rcChallengeReviewWith(ctx, prov, model, in.Draft, in.Sources, in.Extra, nil, nil, nil, nil)
+// the sweep's withholding the review applied after it. repo, when not nil,
+// gives the check the reviewed commit to look up. trace and callLog record
+// the run (review_recheck_trace.go); nil records nothing.
+func rcRecheckOnce(ctx context.Context, prov provider.Provider, model string, in *rcCheckInput, repo *rcRepo, trace *rcTrace, callLog *rcCallLog) (*rcChallengeResult, error) {
+	ctx = rcWithRepo(ctx, repo)
+	trace.proposeDraft(rcRecheckFinder, "", rcIssuesOf(in.Draft), false)
+	res, err := rcChallengeReviewWith(ctx, prov, model, in.Draft, in.Sources, in.Extra, nil, nil, trace, callLog)
 	if err != nil {
 		return nil, err
 	}
 	rcWithholdUnsettledSweep(res, in.SweepIssues)
+	trace.annotate(res, nil)
+	trace.finish(res)
+	trace.nameCalls(callLog, res)
 	return res, nil
 }
 
-func rcRecheck(ctx context.Context, prov provider.Provider, rec *rcRecheckRecord, model, effort string, times int, repo bool) rcRecheckOut {
+// rcRecheck runs the check times on the saved input; repo says to give it the
+// reviewed commit to look up, and setting what each run records.
+func rcRecheck(ctx context.Context, prov provider.Provider, rec *rcRecheckRecord, model, effort string, times int, repo bool, setting rcTraceSetting) rcRecheckOut {
 	in := rec.Challenge.CheckInput
 	rcRecheckProfile(model, effort)
-	out := rcRecheckOut{Model: model, Effort: effort, Repo: repo && in.Hash != "", Original: rcCheckVerdicts(rec.Challenge)}
+	var checkRepo *rcRepo
+	if repo && in.Hash != "" {
+		checkRepo = &rcRepo{hash: in.Hash, changed: in.Changed}
+	}
+	out := rcRecheckOut{Model: model, Effort: effort, Repo: checkRepo != nil, Original: rcCheckVerdicts(rec.Challenge)}
 	for i := 0; i < times; i++ {
+		trace, callLog := newRcRecheckRecorders(setting, checkRepo)
 		start := time.Now()
-		res, err := rcRecheckOnce(ctx, prov, model, in, repo)
-		run := rcRecheckRun{Seconds: time.Since(start).Round(100 * time.Millisecond).Seconds()}
+		res, err := rcRecheckOnce(ctx, prov, model, in, checkRepo, trace, callLog)
+		run := rcRecheckRun{Seconds: time.Since(start).Round(100 * time.Millisecond).Seconds(), Calls: callLog.calls()}
 		if err != nil {
 			run.Error = err.Error()
 		} else {
 			run.Allegations = rcCheckVerdicts(res)
+			if trace != nil {
+				run.Challenge = res
+			}
 		}
 		fmt.Fprintf(os.Stderr, "  recheck %d/%d: %.1fs %s\n", i+1, times, run.Seconds, run.Error)
 		out.Runs = append(out.Runs, run)
@@ -213,5 +236,6 @@ func runReviewRecheck(cmd *cobra.Command, _ []string) error {
 	if prov == nil {
 		return fmt.Errorf("no model provider: log in with kai first")
 	}
-	return json.NewEncoder(os.Stdout).Encode(rcRecheck(ctx, prov, &rec, model, effort, recheckTimes, repo))
+	out := rcRecheck(ctx, prov, &rec, model, effort, recheckTimes, repo, rcTraceSettingFromEnv())
+	return json.NewEncoder(os.Stdout).Encode(out)
 }

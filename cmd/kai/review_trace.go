@@ -11,6 +11,9 @@ package main
 // the calls with their numbers. It reads only the local bundle, such as one downloaded
 // from the benchmark's bucket: no server, no model. Hidden: it is a
 // measurement tool, not a product feature.
+//
+// It also reads the output of kai review-recheck run with KAI_REVIEW_TRACE=1
+// (review_recheck_trace.go): --run picks one run's check.
 
 import (
 	"encoding/json"
@@ -29,6 +32,7 @@ var (
 	traceCandidate string
 	traceStage     string
 	traceCalls     bool
+	traceRun       int
 )
 
 var reviewTraceCmd = &cobra.Command{
@@ -40,26 +44,28 @@ var reviewTraceCmd = &cobra.Command{
 }
 
 func init() {
-	reviewTraceCmd.Flags().StringVar(&traceRecord, "record", "", "a saved review JSON written with KAI_REVIEW_TRACE=1")
+	reviewTraceCmd.Flags().StringVar(&traceRecord, "record", "", "a saved review JSON, or a review-recheck's output, written with KAI_REVIEW_TRACE=1")
 	reviewTraceCmd.Flags().IntVar(&traceID, "id", 0, "show one allegation's history, with the candidates merged into it")
 	reviewTraceCmd.Flags().StringVar(&traceCandidate, "candidate", "", "show one candidate's history, such as main-3 or sweep-c4-2")
-	reviewTraceCmd.Flags().StringVar(&traceStage, "stage", "", "list the candidates whose history ends at this stage, one line each (published, parser, merged, no_draft, speculative, fact_check, withheld, rank, gate, grouped)")
+	reviewTraceCmd.Flags().StringVar(&traceStage, "stage", "", "list the candidates whose history ends at this stage, one line each (published, parser, merged, no_draft, speculative, fact_check, withheld, rank, gate, grouped; supported in a recheck)")
 	reviewTraceCmd.Flags().BoolVar(&traceCalls, "calls", false, "list every model call, one line each, with its numbers, candidates and lookups")
+	reviewTraceCmd.Flags().IntVar(&traceRun, "run", 0, "in a review-recheck's output, the run to read, from 1")
 	rootCmd.AddCommand(reviewTraceCmd)
 }
 
 // rcTraceQuery is what to show: one allegation, one candidate, the
 // candidates that end at one stage, the model calls, or (all empty) a
-// summary.
+// summary. Run is the run of a review-recheck's output to show it of, from 1.
 type rcTraceQuery struct {
 	ID        int
 	Candidate string
 	Stage     string
 	Calls     bool
+	Run       int
 }
 
 func runReviewTrace(cmd *cobra.Command, _ []string) error {
-	query := rcTraceQuery{ID: traceID, Candidate: traceCandidate, Stage: traceStage, Calls: traceCalls}
+	query := rcTraceQuery{ID: traceID, Candidate: traceCandidate, Stage: traceStage, Calls: traceCalls, Run: traceRun}
 	return rcShowTrace(cmd.OutOrStdout(), traceRecord, query)
 }
 
@@ -72,14 +78,35 @@ func rcShowTrace(w io.Writer, path string, query rcTraceQuery) error {
 	var rec struct {
 		Challenge *rcChallengeResult `json:"challenge"`
 		Calls     []rcModelCall      `json:"calls"`
+		// Runs are a review-recheck's (review_recheck.go).
+		Runs []rcRecheckRun `json:"runs"`
 	}
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return fmt.Errorf("reading %s: %w", path, err)
 	}
-	if rec.Challenge == nil || len(rec.Challenge.Trace) == 0 {
-		return fmt.Errorf("%s has no challenge.trace: review it with KAI_REVIEW_TRACE=1", path)
+	if rec.Runs == nil {
+		if query.Run != 0 {
+			return fmt.Errorf("%s is not a review-recheck's output: --run is for one", path)
+		}
+		if rec.Challenge == nil || len(rec.Challenge.Trace) == 0 {
+			return fmt.Errorf("%s has no challenge.trace: review it with KAI_REVIEW_TRACE=1", path)
+		}
+		return rcPrintTrace(w, rec.Challenge, rec.Calls, query)
 	}
-	return rcPrintTrace(w, rec.Challenge, rec.Calls, query)
+	if query.Run < 1 || query.Run > len(rec.Runs) {
+		return fmt.Errorf("%s is a review-recheck's output: give --run 1 to %d", path, len(rec.Runs))
+	}
+	run := rec.Runs[query.Run-1]
+	switch {
+	case run.Error != "" && query.Calls:
+		// A failed run's calls say why it failed.
+		return rcPrintTrace(w, &rcChallengeResult{}, run.Calls, query)
+	case run.Error != "":
+		return fmt.Errorf("run %d failed: %s", query.Run, run.Error)
+	case run.Challenge == nil || len(run.Challenge.Trace) == 0:
+		return fmt.Errorf("run %d of %s has no trace: recheck with KAI_REVIEW_TRACE=1", query.Run, path)
+	}
+	return rcPrintTrace(w, run.Challenge, run.Calls, query)
 }
 
 // rcPrintTrace prints what query asks for from a traced challenge record and
