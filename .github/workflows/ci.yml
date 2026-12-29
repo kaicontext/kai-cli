@@ -41,6 +41,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
+          cache: false
       - name: Mint short-lived kai-core read token
         uses: actions/create-github-app-token@v3
         id: core-token
@@ -49,6 +50,7 @@ jobs:
           private-key: ${{ secrets.KAI_CORE_APP_PRIVATE_KEY }}
           owner: kaicontext
           repositories: kai-core,kai-engine
+          permission-contents: read
       - name: Authenticate to private kai-core module
         run: git config --global url."https://x-access-token:${{ steps.core-token.outputs.token }}@github.com/".insteadOf "https://github.com/"
       - name: Install build deps
@@ -87,6 +89,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
+          cache: false
       - name: Check engine module boundary
         env:
           CGO_ENABLED: '0'
@@ -104,6 +107,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
+          cache: false
       - name: Mint short-lived kai-core read token
         uses: actions/create-github-app-token@v3
         id: core-token
@@ -112,6 +116,7 @@ jobs:
           private-key: ${{ secrets.KAI_CORE_APP_PRIVATE_KEY }}
           owner: kaicontext
           repositories: kai-core,kai-engine
+          permission-contents: read
       - name: Authenticate to private kai-core module
         run: git config --global url."https://x-access-token:${{ steps.core-token.outputs.token }}@github.com/".insteadOf "https://github.com/"
       - name: Install build deps
@@ -156,6 +161,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
+          cache: false
       - name: Mint short-lived kai-core read token
         uses: actions/create-github-app-token@v3
         id: core-token
@@ -164,6 +170,7 @@ jobs:
           private-key: ${{ secrets.KAI_CORE_APP_PRIVATE_KEY }}
           owner: kaicontext
           repositories: kai-core,kai-engine
+          permission-contents: read
       - name: Authenticate to private kai-core module
         run: git config --global url."https://x-access-token:${{ steps.core-token.outputs.token }}@github.com/".insteadOf "https://github.com/"
       - name: Build darwin/arm64
@@ -206,6 +213,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
+          cache: false
       - name: Mint short-lived kai-core read token
         uses: actions/create-github-app-token@v3
         id: core-token
@@ -214,6 +222,7 @@ jobs:
           private-key: ${{ secrets.KAI_CORE_APP_PRIVATE_KEY }}
           owner: kaicontext
           repositories: kai-core,kai-engine
+          permission-contents: read
       - name: Authenticate to private kai-core module
         run: git config --global url."https://x-access-token:${{ steps.core-token.outputs.token }}@github.com/".insteadOf "https://github.com/"
       - name: Install build deps
