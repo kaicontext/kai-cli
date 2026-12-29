@@ -16,8 +16,8 @@ func TestSpecialistContractKeepsOnlyGroundedBullets(t *testing.T) {
 		"a.go:40 — x | evidence: a.go:40 | trigger: y",
 	}
 	kept, dropped := rcSpecialistContractFilter(in)
-	if len(kept) != 2 || dropped != 3 {
-		t.Fatalf("kept %d dropped %d: %q", len(kept), dropped, kept)
+	if len(kept) != 2 || len(dropped) != 3 {
+		t.Fatalf("kept %d dropped %d: %q", len(kept), len(dropped), kept)
 	}
 }
 

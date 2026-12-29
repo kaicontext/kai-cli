@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -17,8 +19,8 @@ import (
 // the challenge record.
 var (
 	rcTraceAllegationKeys = []string{"checkVerdict", "checkReason", "confidence", "checkImpact", "firstCheck",
-		"scored", "rankPosition", "gate", "groupedInto", "mergedRepeats"}
-	rcTraceChallengeKeys = []string{"merges"}
+		"scored", "rankPosition", "gate", "groupedInto", "mergedRepeats", "candidates"}
+	rcTraceChallengeKeys = []string{"merges", "trace", "traceAccounting"}
 )
 
 // rcTracedReview runs the fake grounded review, with or without the trace,
@@ -87,6 +89,8 @@ func TestReviewTraceAddsOnlyTheRecord(t *testing.T) {
 		t.Error("a review without KAI_REVIEW_TRACE wrote stage-record fields")
 	}
 	merges := on["challenge"].(map[string]any)["merges"].(map[string]any)
+	accounting := on["challenge"].(map[string]any)["traceAccounting"].(map[string]any)
+	tracedJSON, _ := json.Marshal(on)
 	if !rcWithoutTrace(on) {
 		t.Fatal("a review with KAI_REVIEW_TRACE=1 wrote no stage record")
 	}
@@ -103,9 +107,21 @@ func TestReviewTraceAddsOnlyTheRecord(t *testing.T) {
 	}
 	for _, merge := range merges["merged"].([]any) {
 		record := merge.(map[string]any)
-		if record["intoId"] == nil || record["lineText"] == "" || record["text"] == "" || record["into"] == "" {
-			t.Errorf("merge record missing its target, line or texts: %v", record)
+		if record["intoId"] == nil || record["lineText"] == "" || record["text"] == "" || record["into"] == "" || record["candidate"] == nil {
+			t.Errorf("merge record missing its target, line, texts or candidate: %v", record)
 		}
+	}
+	// Six bullets proposed (two by each finder and the sweep), four merged,
+	// two allegations; and the viewer reads the bundle.
+	if accounting["ok"] != true || accounting["proposed"] != 6.0 || accounting["merged"] != 4.0 || accounting["allegations"] != 2.0 {
+		t.Errorf("accounting = %v", accounting)
+	}
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	if err := os.WriteFile(path, tracedJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if shown := rcShowTraceText(t, path, rcTraceQuery{ID: 1}); !strings.Contains(shown, "candidates: main-1, finder2-1, sweep-c1-1") || !strings.Contains(shown, "published at calc/calc.go:5") {
+		t.Errorf("review-trace --id 1 on the review's bundle:\n%s", shown)
 	}
 }
 
@@ -238,6 +254,7 @@ func TestTraceRecordsTheSecondFindersMerge(t *testing.T) {
 	trace := newRcTrace(rcTraceFiles(map[string][]string{"a.go": strings.Split(strings.Repeat("x\n", 9)+"\tu := session.User()\n", "\n")}))
 	ledger := newRcFinderLedger()
 	ledger.addAll(rcIssuesOf(findersDraft), rcFinderMain)
+	trace.proposeDraft(rcFinderMain, "m1", rcIssuesOf(findersDraft), false)
 	repeat := "a.go:10 — dereferences the session user after expiry without a nil check (severity: high)"
 	near := "a.go:14 — the session user is dereferenced without a nil check after expiry"
 	merged := rcWithSecondFinder(findersDraft, rcFinderResult{Raw: "x", Issues: []string{repeat, near, "b.go:3 — a new defect"}}, ledger, trace)
@@ -255,8 +272,8 @@ func TestTraceRecordsTheSecondFindersMerge(t *testing.T) {
 	}
 	got := res.Merges.Merged[0]
 	want := rcMergeRecord{Step: rcMergeStepFinder2, Rule: rcMergeRuleSameLine, Finders: []string{rcFinderSecond},
-		Text: repeat, At: "a.go:10", LineText: "\tu := session.User()",
-		Into: issues[0], IntoAt: "a.go:10", IntoID: 1,
+		Candidate: "finder2-1", Text: repeat, At: "a.go:10", LineText: "\tu := session.User()",
+		Into: issues[0], IntoCandidate: "main-1", IntoAt: "a.go:10", IntoID: 1,
 		Overlap: 0.86, Shared: []string{"after", "check", "expiry", "session", "user", "without"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("merge record =\n%+v\nwant\n%+v", got, want)
@@ -344,7 +361,8 @@ func TestTraceRecordsASweepsOwnRepeat(t *testing.T) {
 	if res.Chunks != 2 || len(res.Issues) != 1 || len(res.Merged) != 1 {
 		t.Fatalf("chunks %d, issues %q, merged %+v; want 2 chunks, the bullet once and one repeat", res.Chunks, res.Issues, res.Merged)
 	}
-	if got := res.Merged[0]; got.Step != rcMergeStepWithinSweep || !reflect.DeepEqual(got.Finders, []string{rcFinderSweep}) || got.Into != res.Issues[0] {
+	if got := res.Merged[0]; got.Step != rcMergeStepWithinSweep || !reflect.DeepEqual(got.Finders, []string{rcFinderSweep}) || got.Into != res.Issues[0] ||
+		got.Candidate != "sweep-c2-1" || got.IntoCandidate != "sweep-c1-1" {
 		t.Errorf("within-sweep merge = %+v", got)
 	}
 }

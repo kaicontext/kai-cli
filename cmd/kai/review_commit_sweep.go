@@ -121,9 +121,30 @@ type rcSweepResult struct {
 	// Unswept counts the files past the chunk cap that no sweep read.
 	Unswept int
 	// Merged are the proposals dropped as repeats: within one sweep and
-	// between the two. Only the stage record reads them
-	// (review_commit_trace.go).
-	Merged []rcMergeRecord
+	// between the two. Proposals are every bullet the sweeps wrote, each
+	// with its chunk, and ChunkFiles the files and line ranges each chunk
+	// showed. Only the stage record reads them (review_commit_trace.go).
+	Merged     []rcMergeRecord
+	Proposals  []rcSweepProposal
+	ChunkFiles [][]rcChunkFile
+}
+
+// rcSweepProposal is one bullet a sweep wrote, and what its parser did with
+// it.
+type rcSweepProposal struct {
+	// ID names the candidate: the sweep's stage, the chunk and the bullet's
+	// place in that chunk's answer, from 1 ("sweep-c4-2"). Finder is set by
+	// rcCreditSweep.
+	ID, Finder, Model string
+	Chunk             int
+	rcSweepBullet
+}
+
+// rcChunkFile is a file a sweep chunk showed, and the new-file line ranges of
+// its hunks.
+type rcChunkFile struct {
+	Path  string   `json:"path"`
+	Lines [][2]int `json:"lines,omitempty"`
 }
 
 // LostChunks is how many chunks no sweep read.
@@ -303,10 +324,10 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 		changed[p] = true
 	}
 	type out struct {
-		issues []string
-		source string
-		err    error
-		empty  bool
+		bullets []rcSweepBullet
+		source  string
+		err     error
+		empty   bool
 	}
 	outs := make([]out, len(chunks))
 	sem := make(chan struct{}, rcSweepParallel)
@@ -362,11 +383,12 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 					text.WriteString(t.Text)
 				}
 			}
-			outs[i] = out{issues: rcSweepIssues(text.String(), changed), source: src.String(), empty: strings.TrimSpace(text.String()) == ""}
+			outs[i] = out{bullets: rcSweepBullets(text.String(), changed), source: src.String(), empty: strings.TrimSpace(text.String()) == ""}
 		}(i, files)
 	}
 	wg.Wait()
-	seen := map[string]string{} // lower-cased issue → the first issue with it
+	seen := map[string]rcSweepProposal{} // lower-cased issue → the first proposal of it
+	res.ChunkFiles = rcSweepChunkFiles(chunks, patches)
 	for i, o := range outs {
 		res.Lost[i] = o.err != nil || o.empty
 		if o.err != nil {
@@ -377,14 +399,21 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 		if o.source != "" {
 			res.Sources = append(res.Sources, rcRowSource(o.source))
 		}
-		for _, is := range o.issues {
+		for j, bullet := range o.bullets {
+			proposal := rcSweepProposal{ID: fmt.Sprintf("%s-c%d-%d", stage, i+1, j+1), Model: model, Chunk: i + 1, rcSweepBullet: bullet}
+			res.Proposals = append(res.Proposals, proposal)
+			if bullet.Dropped != "" {
+				continue
+			}
+			is := bullet.Item
 			key := strings.ToLower(is)
 			if first, ok := seen[key]; ok {
 				res.Merged = append(res.Merged, rcMergeRecord{Step: rcMergeStepWithinSweep, Rule: rcMergeRuleIdentical,
-					Text: is, At: rcSweepLocation(is), Into: first, IntoAt: rcSweepLocation(first)})
+					Candidate: proposal.ID, Text: is, At: rcSweepLocation(is),
+					IntoCandidate: first.ID, Into: first.Item, IntoAt: rcSweepLocation(first.Item)})
 				continue
 			}
-			seen[key] = is
+			seen[key] = proposal
 			res.Issues = append(res.Issues, is)
 		}
 	}
@@ -403,7 +432,7 @@ func rcRunSweepWith(ctx context.Context, prov provider.Provider, model, stage, i
 	return res
 }
 
-var rcSweepBullet = regexp.MustCompile(`^\s*[-*]\s+(.+)$`)
+var rcSweepBulletRe = regexp.MustCompile(`^\s*[-*]\s+(.+)$`)
 
 // rcSweepRetracted matches a bullet the model wrote and then took back in the
 // same sentence. On the first live chunks the reviewer model reasoned in the
@@ -416,6 +445,31 @@ var rcSweepRetracted = regexp.MustCompile(`(?i)\bno defect\b|\(correction|\bnot 
 // finding's grounding both require.
 func rcSweepIssues(text string, changed map[string]bool) []string {
 	var issues []string
+	for _, bullet := range rcSweepBullets(text, changed) {
+		if bullet.Dropped == "" {
+			issues = append(issues, bullet.Item)
+		}
+	}
+	return issues
+}
+
+// Why rcSweepIssues drops a bullet.
+const (
+	rcSweepDropNoLocation = "no path:line"
+	rcSweepDropUnchanged  = "a file the change does not touch"
+	rcSweepDropRetracted  = "retracted in its own words"
+)
+
+// rcSweepBullet is one bullet of a sweep's ISSUES list: as written, and as
+// kept (Item), or why it was dropped.
+type rcSweepBullet struct {
+	Text, Item, Dropped string
+}
+
+// rcSweepBullets is every bullet of a sweep's ISSUES list, with what
+// rcSweepIssues does with it. "(none)" is no bullet.
+func rcSweepBullets(text string, changed map[string]bool) []rcSweepBullet {
+	var bullets []rcSweepBullet
 	in := false
 	for _, ln := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(ln)
@@ -426,7 +480,7 @@ func rcSweepIssues(text string, changed map[string]bool) []string {
 		if !in {
 			continue
 		}
-		m := rcSweepBullet.FindStringSubmatch(ln)
+		m := rcSweepBulletRe.FindStringSubmatch(ln)
 		if m == nil {
 			continue
 		}
@@ -434,30 +488,33 @@ func rcSweepIssues(text string, changed map[string]bool) []string {
 		if strings.HasPrefix(item, "(none)") {
 			continue
 		}
+		bullet := rcSweepBullet{Text: strings.TrimSpace(m[1])}
 		// A nit keeps its marker; the location is read past it.
 		body, nit := rcSplitNit(item)
 		path := body
 		if i := strings.Index(body, ":"); i > 0 {
 			path = body[:i]
 		} else {
+			bullet.Dropped = rcSweepDropNoLocation
+			bullets = append(bullets, bullet)
 			continue
 		}
 		rest := body[len(path)+1:]
-		if len(rest) == 0 || rest[0] < '0' || rest[0] > '9' {
-			continue
+		switch {
+		case len(rest) == 0 || rest[0] < '0' || rest[0] > '9':
+			bullet.Dropped = rcSweepDropNoLocation
+		case !changed[path]:
+			bullet.Dropped = rcSweepDropUnchanged
+		case rcSweepRetracted.MatchString(item):
+			bullet.Dropped = rcSweepDropRetracted
+		case nit:
+			bullet.Item = "nit: " + body
+		default:
+			bullet.Item = item
 		}
-		if !changed[path] {
-			continue
-		}
-		if rcSweepRetracted.MatchString(item) {
-			continue
-		}
-		if nit {
-			item = "nit: " + body
-		}
-		issues = append(issues, item)
+		bullets = append(bullets, bullet)
 	}
-	return issues
+	return bullets
 }
 
 // rcDraftWithSweep appends the sweep's issues to the draft's ISSUES list. The
@@ -558,7 +615,7 @@ func rcDraftWithSweepMatched(draft string, extra []string) (string, []string) {
 		case labelled && key == "decisions":
 			decisionsAt = j
 		}
-		if m := rcSweepBullet.FindStringSubmatch(ln); m != nil {
+		if m := rcSweepBulletRe.FindStringSubmatch(ln); m != nil {
 			loc := rcSweepLocation(m[1])
 			have[loc] = append(have[loc], m[1])
 		}
@@ -689,7 +746,8 @@ func rcStartSweep(ctx context.Context, prov provider.Provider, model, intent, ba
 }
 
 // rcCreditSweep names finder as the proposer of a sweep's issues
-// (review_commit_finders.go) and of the repeats it dropped within itself.
+// (review_commit_finders.go), of the repeats it dropped within itself and of
+// every bullet it wrote.
 func rcCreditSweep(res *rcSweepResult, finder string) {
 	res.By = rcFindersOf(res.Issues, finder)
 	for i := range res.Merged {
@@ -697,6 +755,22 @@ func rcCreditSweep(res *rcSweepResult, finder string) {
 			res.Merged[i].Finders = []string{finder}
 		}
 	}
+	for i := range res.Proposals {
+		res.Proposals[i].Finder = finder
+	}
+}
+
+// rcSweepChunkFiles lists, per chunk, its files and the new-file line ranges
+// of their hunks as the chunk showed them.
+func rcSweepChunkFiles(chunks [][]string, patches map[string]string) [][]rcChunkFile {
+	out := make([][]rcChunkFile, len(chunks))
+	for i, files := range chunks {
+		for _, file := range files {
+			ranges := rcChangedRanges(patches[file])
+			out[i] = append(out[i], rcChunkFile{Path: file, Lines: ranges[file]})
+		}
+	}
+	return out
 }
 
 // rcSweepModel is the sweep's model: the review profile's, else
@@ -750,6 +824,10 @@ func rcMergeSweeps(a, b rcSweepResult) rcSweepResult {
 	out := a
 	out.Issues = issues
 	out.Merged = merged
+	out.Proposals = append(append([]rcSweepProposal(nil), a.Proposals...), b.Proposals...)
+	if len(out.ChunkFiles) == 0 {
+		out.ChunkFiles = b.ChunkFiles
+	}
 	out.Passes = a.Passes + b.Passes
 	out.By = rcUnionFinders(a.By, b.By)
 	if len(out.Sources) == 0 {

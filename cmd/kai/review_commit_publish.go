@@ -311,11 +311,13 @@ func rcCountVotes(res *rcChallengeResult) {
 		}
 	}
 	size := map[int]int{}
+	members := map[int][]int{}
 	finders := map[int]map[string]bool{}
 	stages := map[int]map[string]bool{}
 	for i, a := range res.Allegations {
 		r := find(i)
 		size[r]++
+		members[r] = append(members[r], a.ID)
 		for _, f := range a.Proposers {
 			if finders[r] == nil {
 				finders[r] = map[string]bool{}
@@ -333,6 +335,7 @@ func rcCountVotes(res *rcChallengeResult) {
 		r := find(i)
 		a := &res.Allegations[i]
 		a.Votes = size[r]
+		a.record.voteGroup = members[r]
 		a.Proposers = rcSortedFinders(finders[r])
 		a.stages = rcOriginSorted(stages[r])
 		a.OriginStage = ""

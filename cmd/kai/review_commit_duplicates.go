@@ -138,8 +138,9 @@ func rcMergeDuplicateIssues(draft string) (string, []string) {
 // rcRepeatFold is one bullet rcFoldRepeatedIssues folded into another.
 type rcRepeatFold struct {
 	// Item is the bullet folded, At its location (now in Into's "(also: …)"
-	// list), and Into the bullet it was folded into, as it read before.
-	Item, At, Into string
+	// list), Into the bullet it was folded into, as it read before, and
+	// Folded that bullet as it reads after every fold into it.
+	Item, At, Into, Folded string
 	// Opener is how Item announced a repeat ("same ", "likewise"), and
 	// Shared the content words it shares with Into; both empty when Item's
 	// sentence repeated Into's word for word.
@@ -164,6 +165,7 @@ func rcFoldRepeatedIssues(draft string) (string, []rcRepeatFold) {
 	bySentence := map[string]*bullet{}
 	drop := map[int]bool{}
 	var folds []rcRepeatFold
+	var foldedInto []*bullet // the bullet each fold went into
 	section := ""
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
@@ -211,6 +213,7 @@ func rcFoldRepeatedIssues(draft string) (string, []rcRepeatFold) {
 			into.also = append(into.also, loc)
 			drop[i] = true
 			folds = append(folds, rcRepeatFold{Item: item, At: loc, Into: into.item, Opener: strings.TrimSpace(opener), Shared: shared})
+			foldedInto = append(foldedInto, into)
 			fmt.Fprintf(os.Stderr, "  merging duplicate issue at %s into — %s\n", loc, rcOneLine(into.item, 70))
 			continue
 		}
@@ -227,6 +230,9 @@ func rcFoldRepeatedIssues(draft string) (string, []rcRepeatFold) {
 		if len(b.also) > 0 {
 			lines[b.line] = "- " + rcWithAlso(b.item, b.also)
 		}
+	}
+	for i, into := range foldedInto {
+		folds[i].Folded = rcWithAlso(into.item, into.also)
 	}
 	kept := lines[:0:0]
 	for i, line := range lines {

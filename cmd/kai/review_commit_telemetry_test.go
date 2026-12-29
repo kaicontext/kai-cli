@@ -34,7 +34,7 @@ func TestOriginStage_SpecialistsAreOriginsNotProposers(t *testing.T) {
 	issues, by := rcAwaitSpecialists([]rcSpecialistRun{
 		rcSpecialistDone(rcStageSpecLogic, repeat, own),
 		rcSpecialistDone(rcStageSpecSecurity, repeat, "d.go:1 — no trigger or evidence: dropped by the contract"),
-	})
+	}, nil)
 	if len(issues) != 3 {
 		t.Fatalf("issues = %q, want the three contract bullets", issues)
 	}
