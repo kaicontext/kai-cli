@@ -27,7 +27,7 @@ brew install kaicontext/kai/kai
 ## Quick Start
 
 ```bash
-kai init                      # One-shot setup: graph, MCP, account, remote
+kai init                      # One-shot setup: graph, hooks, account, remote
 kai code                      # Launch the interactive coding experience
 kai capture -m "Initial"      # Snapshot your code with a message
 kai push                      # Push to atlas.kaicontext.com
@@ -44,16 +44,14 @@ manual). Every flag after `code` is forwarded to the experience unchanged.
 1. **Creates the semantic graph** in `.kai/` and builds the first capture.
 2. **Imports git history** automatically (for repos with ≤1000 commits) — no prompt.
 3. **Installs git hooks** for auto-capture on commit and auto-push on `git push`.
-4. **Installs the Kai MCP server** for any detected AI coding tool (Claude Code,
-   Codex). If the `kai` MCP is already registered, it's left alone; otherwise it's
-   added automatically — no prompt.
-5. **Signs you up for atlas.kaicontext.com** in-place: asks for your email, emails you
+4. **Signs you up for atlas.kaicontext.com** in-place: asks for your email, emails you
    a login link, you paste the token back, and Kai creates a personal org named
    after you plus a repo for the current directory. Your first push goes out at
    the end of init.
 
 Every step runs by default. Press `Ctrl+C` to skip the account step if you'd
-rather stay local; everything else is automatic.
+rather stay local; everything else is automatic. `kai init` does not register the
+MCP server; see [MCP Server](#mcp-server) for that.
 
 For full command reference, see [docs/cli-reference.md](docs/cli-reference.md).
 
@@ -227,8 +225,8 @@ Kai determines which tests actually need to run based on behavioral impact,
 not file diffs. Result: 80% CI time reduction for early users.
 
 ### AI Code Context
-12 MCP tools give AI assistants structured access to your codebase's
-dependency graph, call graph, impact analysis, and test coverage.
+The [MCP server](#mcp-server) lets an AI assistant review your local changes with
+`kai_review` and query callers, dependencies, impact and tests.
 
 ### Code Reviews
 Semantic diff shows *what changed* (function added, condition modified, API changed)
