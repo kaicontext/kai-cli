@@ -48,13 +48,19 @@ func rcIssueSentence(item string) string {
 }
 
 func rcIsRepeat(sentence string) bool {
+	return rcRepeatOpener(sentence) != ""
+}
+
+// rcRepeatOpener is the opener (rcRepeatOpeners) a sentence announces itself
+// as a repeat with, "" when it has none.
+func rcRepeatOpener(sentence string) string {
 	s := strings.ToLower(strings.TrimLeft(sentence, "`*_ "))
 	for _, o := range rcRepeatOpeners {
 		if strings.HasPrefix(s, o) {
-			return true
+			return o
 		}
 	}
-	return false
+	return ""
 }
 
 func rcNormalizedSentence(sentence string) string {
@@ -121,6 +127,28 @@ func rcRepeatTarget[T any](sentence string, earlier []T, text func(T) string) (T
 // fold for the log. Like rcWithoutSpeculativeIssues it runs before the
 // publication gate and touches only the ISSUES list.
 func rcMergeDuplicateIssues(draft string) (string, []string) {
+	out, folds := rcFoldRepeatedIssues(draft)
+	var notes []string
+	for _, fold := range folds {
+		notes = append(notes, fmt.Sprintf("%s folded into %s", fold.At, rcOneLine(fold.Into, 60)))
+	}
+	return out, notes
+}
+
+// rcRepeatFold is one bullet rcFoldRepeatedIssues folded into another.
+type rcRepeatFold struct {
+	// Item is the bullet folded, At its location (now in Into's "(also: …)"
+	// list), and Into the bullet it was folded into, as it read before.
+	Item, At, Into string
+	// Opener is how Item announced a repeat ("same ", "likewise"), and
+	// Shared the content words it shares with Into; both empty when Item's
+	// sentence repeated Into's word for word.
+	Opener string
+	Shared []string
+}
+
+// rcFoldRepeatedIssues is rcMergeDuplicateIssues with each fold recorded.
+func rcFoldRepeatedIssues(draft string) (string, []rcRepeatFold) {
 	start := 0
 	if i := strings.Index(draft, rcReviewDataMarker); i >= 0 {
 		start = i + len(rcReviewDataMarker)
@@ -135,7 +163,7 @@ func rcMergeDuplicateIssues(draft string) (string, []string) {
 	var bullets []*bullet
 	bySentence := map[string]*bullet{}
 	drop := map[int]bool{}
-	var notes []string
+	var folds []rcRepeatFold
 	section := ""
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
@@ -163,21 +191,26 @@ func rcMergeDuplicateIssues(draft string) (string, []string) {
 		path, ln, hasLoc := rcIssueLocation(item)
 		sentence := rcIssueSentence(item)
 		norm := rcNormalizedSentence(sentence)
+		opener := rcRepeatOpener(sentence)
 		var into *bullet
+		var shared []string
 		switch {
 		case !hasLoc:
-		case rcIsRepeat(sentence) && len(bullets) > 0:
+		case opener != "" && len(bullets) > 0:
 			if t, ok := rcRepeatTarget(sentence, bullets, func(b *bullet) string { return b.item }); ok {
 				into = t
+				words := rcContentWords(sentence)
+				delete(words, "same")
+				shared = rcSharedWords(words, rcContentWords(t.item))
 			}
 		case bySentence[norm] != nil && len(strings.Fields(norm)) >= rcMinFoldWords:
-			into = bySentence[norm]
+			into, opener = bySentence[norm], ""
 		}
 		if into != nil {
 			loc := fmt.Sprintf("%s:%d", path, ln)
 			into.also = append(into.also, loc)
 			drop[i] = true
-			notes = append(notes, fmt.Sprintf("%s folded into %s", loc, rcOneLine(into.item, 60)))
+			folds = append(folds, rcRepeatFold{Item: item, At: loc, Into: into.item, Opener: strings.TrimSpace(opener), Shared: shared})
 			fmt.Fprintf(os.Stderr, "  merging duplicate issue at %s into — %s\n", loc, rcOneLine(into.item, 70))
 			continue
 		}
@@ -201,5 +234,5 @@ func rcMergeDuplicateIssues(draft string) (string, []string) {
 			kept = append(kept, line)
 		}
 	}
-	return draft[:start] + strings.Join(kept, "\n"), notes
+	return draft[:start] + strings.Join(kept, "\n"), folds
 }

@@ -1568,9 +1568,22 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary
 		// rest on what it viewed.
 		inc.Views = nil
 	}
-	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders)
+	// What each stage decides about each finding, for the benchmark
+	// (review_commit_trace.go): nil, recording nothing, unless
+	// KAI_REVIEW_TRACE=1.
+	var trace *rcTrace
+	if rcReviewTraceOn() {
+		repo := rcRepoFrom(publicationCtx)
+		trace = newRcTrace(func(path string) ([]string, bool) {
+			if repo != nil {
+				path = repo.changedPath(path)
+			}
+			return rcFileLines(hash, path)
+		})
+	}
+	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders, trace)
 	specIssues, specBy := rcAwaitSpecialists(specialists)
-	raw = rcWithSpecialists(raw, specIssues, specBy, finders)
+	raw = rcWithSpecialists(raw, specIssues, specBy, finders, trace)
 	// Which ISSUES are earlier points is set aside while the bullets are
 	// merged, folded and challenged by their wording (review_commit_earlier.go).
 	raw, earlier := rcTakeEarlierTags(raw)
@@ -1601,8 +1614,12 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary
 		rcNoteSweepGaps(sw)
 	}
 	if reviewable {
+		// The sweeps' own repeats, dropped beside the review.
+		trace.addMerges(sw.Merged)
 		if len(sw.Issues) > 0 {
 			before := len(rcIssuesOf(raw))
+			// As the sweeps wrote them, for the stage record.
+			proposed := append([]string(nil), sw.Issues...)
 			// The sweep's bullets carry their own severity tags. They come
 			// off before anything matches them by wording — the merge into
 			// the draft, the duplicate check, and withholding unsettled
@@ -1619,8 +1636,10 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary
 				}
 			}
 			var matched []string
-			raw, matched = rcDraftWithSweepMatched(raw, sw.Issues)
+			draft := raw
+			raw, matched = rcDraftWithSweepMatched(draft, sw.Issues)
 			finders.merged(sw.Issues, matched, sw.By, rcFinderSweep)
+			trace.draftMerge(rcMergeStepSweep, draft, sw.Issues, proposed, matched, sw.By, rcFinderSweep)
 			fmt.Fprintf(os.Stderr, "  sweep: %d defect(s) proposed from %d chunk(s) — %d added to the reviewer's %d\n",
 				len(sw.Issues), sw.Chunks, len(rcIssuesOf(raw))-before, before)
 		}
@@ -1640,7 +1659,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary
 			checkInput = rcNewCheckInput(publicationCtx, gateModel, raw, checkSources, extra, sandbox != nil, sw.Issues)
 		}
 		gateWork := &rcGateWork{}
-		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, gateWork)
+		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, gateWork, trace)
 		gateWork.record(rcRun, rcGateStage(publicationCtx))
 		if err == nil {
 			res.CheckInput = checkInput
@@ -1681,10 +1700,13 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary
 		inc.Challenge = res
 		// One root cause, one finding: a short call groups the confirmed
 		// findings that repeat each other (review_commit_group.go).
-		if grouped, n := rcGroupDuplicateIssues(publicationCtx, prov, gateModel, raw, earlier); n > 0 {
-			fmt.Fprintf(os.Stderr, "  grouping: %d repeated finding(s) folded into the one they repeat\n", n)
+		grouped, groupFolds := rcGroupDuplicateIssues(publicationCtx, prov, gateModel, raw, earlier)
+		if folded := len(groupFolds); folded > 0 {
+			fmt.Fprintf(os.Stderr, "  grouping: %d repeated finding(s) folded into the one they repeat\n", folded)
 			raw = grouped
 		}
+		trace.groupFolds(groupFolds)
+		trace.annotate(res, finders)
 	}
 	// No review, and no checked sweep finding to publish under its account.
 	// A sweep whose proposals all failed says nothing about the change, because

@@ -139,6 +139,9 @@ func rcReconcileSiblings(ctx context.Context, prov provider.Provider, model, pro
 		done++
 		a := res.Allegations[i]
 		fmt.Fprintf(os.Stderr, "  challenge: re-checking a supported allegation against %d nearby refutation(s) of the same code: %s\n", len(sib), rcClip(a.Issue, 120))
+		// The second check's verdict replaces the first; the stage record
+		// keeps the first (review_commit_trace.go).
+		firstCheck := a.record.checkVerdict()
 		draft := rcSubDraft(strings.TrimSpace(prose)+"\n\n"+rcSiblingContext(res.Allegations, sib), []string{a.Issue}, nil)
 		again, err := rcChallengeDraft(ctx, prov, model, draft, rcBatchSources(sources, extra, []string{a.Issue}), sandbox)
 		if err != nil || again == nil || len(again.Allegations) == 0 {
@@ -152,13 +155,14 @@ func rcReconcileSiblings(ctx context.Context, prov provider.Provider, model, pro
 			}
 			res.Allegations[i] = rcAllegationResult{ID: a.ID, Issue: a.Issue, Status: rcStatusUnresolved,
 				Reason:   "a nearby allegation on the same code was refuted because the input never reaches it, and " + why,
-				Evidence: a.Evidence, WithheldRemedy: withheld}
+				Evidence: a.Evidence, WithheldRemedy: withheld, record: rcStageRecord{FirstCheck: firstCheck}}
 			fmt.Fprintf(os.Stderr, "  challenge: re-check incomplete — withheld as unresolved\n")
 			continue
 		}
 		r := again.Allegations[0]
 		r.ID = a.ID
 		r.Issue = a.Issue
+		r.record.FirstCheck = firstCheck
 		res.Allegations[i] = r
 		fmt.Fprintf(os.Stderr, "  challenge: re-check: %s\n", r.Status)
 	}
