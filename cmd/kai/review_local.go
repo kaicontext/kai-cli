@@ -229,6 +229,29 @@ func rcLocalProfile() *rcReviewProfile {
 	return p
 }
 
+// rcLocalBrowserTools are the engine tools that reach a browser: kai_browse
+// navigates, clicks and types, kai_read_page and kai_console read the page and
+// console of a browser already running, and kai_screenshot opens a page. The
+// engine's review mode allows all four.
+var rcLocalBrowserTools = []string{"kai_browse", "kai_read_page", "kai_console", "kai_screenshot"}
+
+// rcLocalDropBrowserTools keeps those tools out of this process's review
+// agents. A local review runs on the developer's own machine, where the
+// browser it would find is theirs. The engine leaves a tool named in
+// KAI_ABLATE_TOOLS out of the registry, so the model is not offered it and a
+// call to it anyway is answered as an unknown tool. Names already in the
+// variable stay in it.
+func rcLocalDropBrowserTools() error {
+	names := strings.Join(rcLocalBrowserTools, ",")
+	if set := strings.TrimSpace(os.Getenv("KAI_ABLATE_TOOLS")); set != "" {
+		names = set + "," + names
+	}
+	if err := os.Setenv("KAI_ABLATE_TOOLS", names); err != nil {
+		return fmt.Errorf("local review: turning off the browser tools: %w", err)
+	}
+	return nil
+}
+
 // rcLocalModels are the models the active local profile names: the only ones
 // the run may call.
 func rcLocalModels(p *rcReviewProfile) []string {
