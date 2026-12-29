@@ -1,10 +1,18 @@
 package main
 
 import (
+	"context"
+	"io"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/message"
+	"github.com/kaicontext/kai-engine/tools"
 )
 
 func TestSelectionPublishesTheChosenDefectsInOrder(t *testing.T) {
@@ -308,5 +316,92 @@ func TestSelectionRankAndSeverityAreRecorded(t *testing.T) {
 	got := []string{res.Allegations[0].Severity, res.Allegations[1].Severity, res.Allegations[2].Severity, res.Allegations[3].Severity}
 	if got[0] != "high" || got[1] != "low" || got[2] != "" || got[3] != "" {
 		t.Errorf("severities = %q, want [high low  ] (none for untagged or nit)", got)
+	}
+}
+
+func TestFinderSeedKeepsToolResultsOnly(t *testing.T) {
+	view := message.ToolCall{ID: "1", Name: "kai_view", Input: `{"file_path":"a.go"}`}
+	again := message.ToolCall{ID: "2", Name: "kai_view", Input: `{"file_path":"a.go"}`}
+	grep := message.ToolCall{ID: "3", Name: "kai_grep", Input: `{"query":"Sum"}`}
+	lookup := message.ToolCall{ID: "ctx", Name: tools.NameContextLookup, Input: "{}"}
+	transcript := []message.Message{
+		{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: "review this diff"}}},
+		{Role: message.RoleAssistant, Parts: []message.ContentPart{lookup}},
+		{Role: message.RoleUser, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "ctx", Name: tools.NameContextLookup, Content: "injected graph context"}}},
+		{Role: message.RoleAssistant, Parts: []message.ContentPart{message.TextContent{Text: "I suspect an overflow"}, view, again, grep}},
+		{Role: message.RoleUser, Parts: []message.ContentPart{
+			message.ToolResult{ToolCallID: "1", Name: "kai_view", Content: "1: func Sum() {}"},
+			message.ToolResult{ToolCallID: "2", Name: "kai_view", Content: "1: func Sum() {}"},
+			message.ToolResult{ToolCallID: "3", Name: "kai_grep", Content: "no matches", IsError: true},
+		}},
+		{Role: message.RoleAssistant, Parts: []message.ContentPart{message.TextContent{Text: "ISSUES: a.go:1 — overflow"}}},
+	}
+	seed := rcFinderSeed(transcript)
+	if !strings.Contains(seed, "1: func Sum() {}") {
+		t.Fatalf("the file read is missing from the seed:\n%s", seed)
+	}
+	if n := strings.Count(seed, "1: func Sum() {}"); n != 1 {
+		t.Errorf("a repeated read is seeded %d times, want once", n)
+	}
+	for _, leak := range []string{"review this diff", "I suspect", "ISSUES", "no matches", "injected graph context"} {
+		if strings.Contains(seed, leak) {
+			t.Errorf("seed carries %q, which is not a successful tool result:\n%s", leak, seed)
+		}
+	}
+	if got := rcFinderSeed(transcript[:1]); got != "" {
+		t.Errorf("a run that read nothing seeds nothing; got %q", got)
+	}
+}
+
+func TestSeededFinderWithNoTimeLeftIsPartialOnlyWhenItWouldRun(t *testing.T) {
+	for _, c := range []struct {
+		name, finder2, main string
+		left                time.Duration
+		partial             bool
+	}{
+		{"deadline passed", "m2", "m1", 0, true},
+		{"only the reserve left", "m2", "m1", rcSeededFinderReserve, true},
+		{"finder2 off", "off", "m1", 0, false},
+		{"main failed over to finder2's model", "m2", "m2", 0, false},
+	} {
+		t.Setenv("KAI_FINDER2_MODEL", c.finder2)
+		rcRunStart(rcRisk{}, rcProfileNone, nil)
+		if sf := rcStartSeededFinder(context.Background(), context.Background(), agent.Options{Model: c.main}, nil, nil, c.left); sf != nil {
+			t.Fatalf("%s: a finder started", c.name)
+		}
+		if got := slices.Contains(rcPartialReasons(), rcFinderFailed(rcStageFinder2)); got != c.partial {
+			t.Errorf("%s: partial = %v, want %v", c.name, got, c.partial)
+		}
+	}
+}
+
+func TestSeededFinderTimeoutReportsItsWholeWait(t *testing.T) {
+	old, oldErr := rcSecondFinderGrace, os.Stderr
+	rcSecondFinderGrace = 10 * time.Millisecond
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { rcSecondFinderGrace, os.Stderr = old, oldErr }()
+	rcAwaitSecondFinder(&rcSecondFinder{ch: make(chan rcFinderResult, 1), cancel: func() {}, model: "m", extra: 20 * time.Millisecond})
+	w.Close()
+	out, _ := io.ReadAll(r)
+	if !strings.Contains(string(out), "still running 30ms") {
+		t.Errorf("timeout log = %q, want the whole 30ms wait", out)
+	}
+}
+
+func TestSeededFinderWaitIncludesItsRun(t *testing.T) {
+	old := rcSecondFinderGrace
+	rcSecondFinderGrace = 10 * time.Millisecond
+	defer func() { rcSecondFinderGrace = old }()
+	sf := &rcSecondFinder{ch: make(chan rcFinderResult, 1), cancel: func() {}, model: "m", extra: time.Second}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		sf.ch <- rcFinderResult{Model: "m", Raw: "r", Issues: []string{"a.go:1 — x"}}
+	}()
+	if r := rcAwaitSecondFinder(sf); len(r.Issues) != 1 {
+		t.Errorf("a seeded finder inside its run time was left behind: %+v", r)
 	}
 }

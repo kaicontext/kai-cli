@@ -79,7 +79,7 @@ func TestFilesReadDedupesAcrossToolCallSpellings(t *testing.T) {
 	}}
 	// Empty root: nothing resolves, so nothing is confirmed a directory and
 	// every named path is kept. Directory filtering has its own test below.
-	got := rcFilesRead(tr, "")
+	got := rcFilesRead(tr, "", nil)
 	if len(got) != 2 || got[0] != "a.go" || got[1] != "b.go" {
 		t.Errorf("rcFilesRead = %v, want [a.go b.go] (deduped, sorted, non-file calls ignored)", got)
 	}
@@ -188,7 +188,7 @@ func TestFilesReadDropsDirectories(t *testing.T) {
 			message.ToolCall{ID: "4", Name: "kai_view", Input: `{"file_path":"/elsewhere/vendored.go"}`},
 		},
 	}}
-	got := rcFilesRead(tr, root)
+	got := rcFilesRead(tr, root, nil)
 	want := []string{"/elsewhere/vendored.go", "frontend/dist/app.js"}
 	if len(got) != len(want) {
 		t.Fatalf("rcFilesRead = %v, want %v — directories must not count as files", got, want)

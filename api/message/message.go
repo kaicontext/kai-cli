@@ -15,3 +15,7 @@ const (
 	RoleAssistant       = engine.RoleAssistant
 	FinishReasonEndTurn = engine.FinishReasonEndTurn
 )
+
+// IsHarnessTurn reports whether text is a user-role message the agent runner
+// wrote itself (a hint, a reminder) rather than the user.
+func IsHarnessTurn(text string) bool { return engine.IsHarnessTurn(text) }

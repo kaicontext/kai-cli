@@ -31,13 +31,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kaicontext/kai-engine/boundary"
 )
 
 const (
@@ -163,10 +164,10 @@ func rcContains(xs []string, x string) bool {
 // rcNpmVersion finds the version the repo pins for pkg, walking up from the
 // importing file's directory to root: package-lock.json's exact version first,
 // else the range in package.json's dependencies. "" when it pins none.
-func rcNpmVersion(root, file, pkg string) string {
+func rcNpmVersion(root, file, pkg string, readable *boundary.Boundary) string {
 	dir := filepath.Dir(filepath.Join(root, filepath.FromSlash(file)))
 	for {
-		if b, err := os.ReadFile(filepath.Join(dir, "package-lock.json")); err == nil {
+		if b, err := readable.ReadFile(filepath.Join(dir, "package-lock.json")); err == nil {
 			var lock struct {
 				Packages map[string]struct {
 					Version string `json:"version"`
@@ -178,7 +179,7 @@ func rcNpmVersion(root, file, pkg string) string {
 				}
 			}
 		}
-		if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
+		if b, err := readable.ReadFile(filepath.Join(dir, "package.json")); err == nil {
 			var pj struct {
 				Dependencies, DevDependencies, PeerDependencies map[string]string
 			}
@@ -282,7 +283,7 @@ func rcNpmExcerpt(body string, names []string) string {
 }
 
 // rcFetchNpmSources reads the declarations of the packages the diff imports.
-func rcFetchNpmSources(ctx context.Context, root string, deps []rcNpmDep) []rcNpmSource {
+func rcFetchNpmSources(ctx context.Context, root string, deps []rcNpmDep, readable *boundary.Boundary) []rcNpmSource {
 	ctx, cancel := context.WithTimeout(ctx, rcNpmFetchBudget)
 	defer cancel()
 	var got []rcNpmSource
@@ -290,7 +291,7 @@ func rcFetchNpmSources(ctx context.Context, root string, deps []rcNpmDep) []rcNp
 		if len(got) >= rcNpmMaxPkgs || ctx.Err() != nil {
 			break
 		}
-		ver := rcNpmVersion(root, d.Files[0], d.Pkg)
+		ver := rcNpmVersion(root, d.Files[0], d.Pkg, readable)
 		if ver == "" {
 			continue
 		}
