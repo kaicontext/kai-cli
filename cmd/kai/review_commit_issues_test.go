@@ -67,7 +67,7 @@ func TestJudgeMatchesPaddedCriterionKey(t *testing.T) {
 	if linked == nil {
 		t.Fatal("linked issues did not parse")
 	}
-	report := rcJudgeIssueCriteria(context.Background(), linked, "diff", rcIssueJudgeAgreeingRuns, func(context.Context, string) (string, error) {
+	report := rcJudgeIssueCriteria(context.Background(), linked, rcSeenChange("diff"), rcIssueJudgeAgreeingRuns, func(context.Context, string) (string, error) {
 		return `{"answers":[{"issue":12,"key":"c1","answer":"yes","reason":"The diff implements the sum."}]}`, nil
 	})
 	criterion := report.Issues[0].Criteria[0]
@@ -83,7 +83,7 @@ func TestNoLinkedIssuesStartsNothing(t *testing.T) {
 		return "", nil
 	}
 	var log bytes.Buffer
-	if collect := rcStartIssueCriteria(context.Background(), nil, "diff", ask, &log); collect != nil {
+	if collect := rcStartIssueCriteria(context.Background(), nil, rcSeenChange("diff"), ask, &log); collect != nil {
 		t.Fatal("a collector was returned with no linked issues")
 	}
 	if asked || log.Len() != 0 {
@@ -168,7 +168,7 @@ func TestMetNeedsTwoAgreeingJudgments(t *testing.T) {
 	linked := rcParseLinkedIssues(rcTestLinkedIssues)
 	secondRunFlipsC1 := `{"answers":[{"issue":12,"key":"c1","answer":"no","reason":"calc/calc.go subtracts."},{"issue":12,"key":"c2","answer":"no","reason":"calc/total.go skips the first element."}]}`
 	asked := 0
-	report := rcJudgeIssueCriteria(context.Background(), linked, "+return a - b", rcIssueJudgeAgreeingRuns, func(context.Context, string) (string, error) {
+	report := rcJudgeIssueCriteria(context.Background(), linked, rcSeenChange("+return a - b"), rcIssueJudgeAgreeingRuns, func(context.Context, string) (string, error) {
 		asked++
 		if asked == 1 {
 			return rcFakeIssueJudgeAnswer, nil
@@ -205,7 +205,7 @@ func TestJudgeIssueCriteria(t *testing.T) {
 		prompts = append(prompts, prompt)
 		return rcFakeIssueJudgeAnswer, nil
 	}
-	report := rcJudgeIssueCriteria(context.Background(), linked, "+return a - b", 1, ask)
+	report := rcJudgeIssueCriteria(context.Background(), linked, rcSeenChange("+return a - b"), 1, ask)
 
 	if len(prompts) != 1 {
 		t.Fatalf("the judge was asked %d times, want 1", len(prompts))
@@ -261,7 +261,7 @@ func TestJudgeFailureReportsNothing(t *testing.T) {
 		"wrong shape": func(context.Context, string) (string, error) { return `{"answers":"yes"}`, nil },
 	} {
 		t.Run(name, func(t *testing.T) {
-			report := rcJudgeIssueCriteria(context.Background(), linked, "diff", 1, ask)
+			report := rcJudgeIssueCriteria(context.Background(), linked, rcSeenChange("diff"), 1, ask)
 			if report.Note == "" {
 				t.Error("the report does not say the judge failed")
 			}
@@ -276,7 +276,7 @@ func TestJudgeFailureReportsNothing(t *testing.T) {
 
 	// Only test, check and human criteria: the judge is not called at all.
 	onlyOthers := rcParseLinkedIssues(`{"issues":[{"number":3,"title":"t","criteria":[{"key":"c1","kind":"test","target":"TestX","text":"x"}]}]}`)
-	report := rcJudgeIssueCriteria(context.Background(), onlyOthers, "diff", 1, func(context.Context, string) (string, error) {
+	report := rcJudgeIssueCriteria(context.Background(), onlyOthers, rcSeenChange("diff"), 1, func(context.Context, string) (string, error) {
 		t.Error("the judge was asked with no review criterion")
 		return "", nil
 	})
@@ -287,7 +287,7 @@ func TestJudgeFailureReportsNothing(t *testing.T) {
 
 func TestIssueEvidenceRequestBody(t *testing.T) {
 	linked := rcParseLinkedIssues(rcTestLinkedIssues)
-	report := rcJudgeIssueCriteria(context.Background(), linked, "diff", 2, func(context.Context, string) (string, error) {
+	report := rcJudgeIssueCriteria(context.Background(), linked, rcSeenChange("diff"), 2, func(context.Context, string) (string, error) {
 		return rcFakeIssueJudgeAnswer, nil
 	})
 	target := rcIssueEvidenceTarget{Repo: "kai/tally", PRNumber: 7, HeadSHA: "aaa", BaseSHA: "bbb"}
@@ -414,7 +414,7 @@ func rcEvidenceServer(t *testing.T, status int, reply string) (serverURL string,
 }
 
 func rcTestIssueReport() *rcIssueCriteriaReport {
-	return rcJudgeIssueCriteria(context.Background(), rcParseLinkedIssues(rcTestLinkedIssues), "diff", 1, func(context.Context, string) (string, error) {
+	return rcJudgeIssueCriteria(context.Background(), rcParseLinkedIssues(rcTestLinkedIssues), rcSeenChange("diff"), 1, func(context.Context, string) (string, error) {
 		return rcFakeIssueJudgeAnswer, nil
 	})
 }
@@ -480,7 +480,7 @@ func TestFailedIssueEvidencePostIsReportedNotFatal(t *testing.T) {
 		}
 	})
 	t.Run("nothing judged, nothing sent", func(t *testing.T) {
-		report := rcJudgeIssueCriteria(context.Background(), rcParseLinkedIssues(rcTestLinkedIssues), "diff", 1, func(context.Context, string) (string, error) {
+		report := rcJudgeIssueCriteria(context.Background(), rcParseLinkedIssues(rcTestLinkedIssues), rcSeenChange("diff"), 1, func(context.Context, string) (string, error) {
 			return "", errors.New("down")
 		})
 		if outcome := rcPostIssueEvidence(context.Background(), http.DefaultClient, rcIssueEvidenceTarget{}, report); outcome != nil {
@@ -545,6 +545,9 @@ func TestReviewOfLinkedPullRequestReportsIssueCriteria(t *testing.T) {
 	report := bundle.IssueCriteria
 	if report == nil || !strings.Contains(report.Section, "- Covered: `c1`") {
 		t.Fatalf("issueCriteria = %+v", report)
+	}
+	if report.Manifest == nil || len(report.Manifest.Files) != 2 || len(report.Manifest.HeadSHA) != 40 || len(report.Runs) != rcIssueJudgeAgreeingRuns {
+		t.Errorf("the bundle does not say what each run of the judge was shown: %+v %+v", report.Manifest, report.Runs)
 	}
 	if report.Evidence == nil || report.Evidence.Recorded != 3 || report.Evidence.Error != "" {
 		t.Errorf("evidence = %+v", report.Evidence)
