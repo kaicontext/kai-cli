@@ -93,7 +93,7 @@ func rcScopeReview(t *testing.T, app string, profile map[string]string, calls ..
 	if bundle.Incomplete || len(bundle.Intent.Risks) == 0 {
 		t.Errorf("the review did not go on to report a bug: %+v", bundle)
 	}
-	return fake, strings.Join(fake.bodies, "\n")
+	return fake, strings.Join(fake.Bodies(), "\n")
 }
 
 func rcScopeView(path string) rcFakeToolCall {
@@ -304,7 +304,7 @@ func TestLeftOutNote(t *testing.T) {
 	if note := rcLeftOutNote(two, two); note != "" {
 		t.Errorf("nothing left out, but the note is %q", note)
 	}
-	if note := rcLeftOutNote(two, one); !strings.Contains(note, "1 listed project(s) not read") {
+	if note := rcLeftOutNote(two, one); !strings.Contains(note, "1 other project(s) not read") {
 		t.Errorf("note = %q", note)
 	}
 }

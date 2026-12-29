@@ -151,6 +151,13 @@ func (f *rcFakeModelServer) Calls() []rcFakeCall {
 	return append([]rcFakeCall(nil), f.calls...)
 }
 
+// Bodies is every request as it was sent, in order.
+func (f *rcFakeModelServer) Bodies() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.bodies...)
+}
+
 // Models is every distinct model asked for.
 func (f *rcFakeModelServer) Models() map[string]bool {
 	out := map[string]bool{}

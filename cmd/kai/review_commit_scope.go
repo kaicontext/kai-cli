@@ -43,9 +43,9 @@ func rcOnDiskPath(dir string) string {
 	return dir
 }
 
-// rcLeftOutNote is the progress line for listed projects the review does not
-// read, "" when there are none. Without it, a user who relied on one being
-// read would see only a thinner review.
+// rcLeftOutNote is the progress line for projects found nearby that the review
+// does not read, listed or not, "" when there are none. Without it, a user who
+// relied on one being read would see only a thinner review.
 func rcLeftOutNote(discovered, reviewed *projects.Set) string {
 	read := map[string]bool{}
 	for _, project := range reviewed.Projects() {
@@ -60,5 +60,5 @@ func rcLeftOutNote(discovered, reviewed *projects.Set) string {
 	if leftOut == 0 {
 		return ""
 	}
-	return fmt.Sprintf("  %d listed project(s) not read: a kai.projects.yaml adds projects to a review only when it is your own, outside any repository\n", leftOut)
+	return fmt.Sprintf("  %d other project(s) not read: a deep review reads this repository and the projects in your own kai.projects.yaml, outside any repository\n", leftOut)
 }
