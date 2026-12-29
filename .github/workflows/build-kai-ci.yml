@@ -84,6 +84,7 @@ jobs:
           private-key: ${{ secrets.KAI_CORE_APP_PRIVATE_KEY }}
           owner: kaicontext
           repositories: kai-cli,kai-tui,kai-engine,kai-core
+          permission-contents: read
 
       # ALWAYS the newest released tag of each repo — there is nothing to type.
       # A pin is described by version ("kai-cli v0.35.65 on kai-engine v0.6.55"),
