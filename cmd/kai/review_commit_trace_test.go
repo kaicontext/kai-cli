@@ -377,7 +377,7 @@ func TestTraceRecordsTheRepeatFold(t *testing.T) {
 	}}
 	verbatim := "the retry loop never resets its backoff counter between separate requests"
 	draft := rcTestReview(append(append([]string(nil), rc11059Issues...), "a.go:3 — "+verbatim, "a.go:30 — "+verbatim)...)
-	_, _ = rcChallengeReviewWith(context.Background(), failing, "test", draft, nil, nil, nil, trace) // the check fails; the fold before it is what is tested
+	_, _ = rcChallengeReviewWith(context.Background(), failing, "test", draft, nil, nil, nil, nil, trace) // the check fails; the fold before it is what is tested
 	if len(trace.merges) != 3 {
 		t.Fatalf("folds = %+v, want the two Zoho repeats and the repeated sentence", trace.merges)
 	}

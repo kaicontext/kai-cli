@@ -176,7 +176,7 @@ func TestRetryOfFailedBatchRunsAtLowerConcurrency(t *testing.T) {
 	issues := []string{"- a", "- b", "- c", "- d", "- e", "- f"}
 	batches := [][]string{issues}
 	errs := []error{errors.New(rcTempPaymentErr)}
-	rcRetryFailedBatches(context.Background(), p, "test", "prose", nil, batches, make([]*rcChallengeResult, 1), errs, rcCDSources, nil, nil)
+	rcRetryFailedBatches(context.Background(), p, "test", "prose", nil, batches, make([]*rcChallengeResult, 1), errs, rcCDSources, nil, nil, nil)
 	if got := atomic.LoadInt32(&peak); got > int32(rcChallengeRetryParallel) || got < 1 {
 		t.Fatalf("peak concurrency %d, want 1..%d", got, rcChallengeRetryParallel)
 	}

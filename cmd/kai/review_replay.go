@@ -161,7 +161,7 @@ func runReviewReplay(cmd *cobra.Command, _ []string) error {
 	res := rec.Challenge
 	rcReplayRestore(res)
 	diff, repo := rcReplayDiff(&rec)
-	ranked := rcRankSupported(ctx, prov, rec.Intent.Stated, diff, rec.Files, res)
+	ranked := rcRankSupported(ctx, prov, rec.Intent.Stated, diff, rec.Files, res, nil)
 	rcPublishGate(res, repo, ranked && !replayNoCorrobate)
 	out := rcReplayOut{Ranked: ranked, Selection: res.Selection}
 	for _, a := range res.Allegations {

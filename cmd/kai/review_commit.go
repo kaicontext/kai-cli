@@ -20,6 +20,7 @@ import (
 	"kai/internal/config"
 
 	"github.com/kaicontext/kai-engine/agent"
+	"github.com/kaicontext/kai-engine/boundary"
 	"github.com/kaicontext/kai-engine/finding"
 	"github.com/kaicontext/kai-engine/gitio"
 	"github.com/kaicontext/kai-engine/message"
@@ -357,9 +358,25 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// A fast run in a captured repo still uses the project's kai dir (config,
 	// credentials) and its root (identifier lookups); an uncaptured one falls
 	// back to main.go's cwd resolve and the cwd.
-	set, outcome := projects.Discover(cwd)
+	discoverFrom := cwd
+	if !fast {
+		discoverFrom = rcOnDiskPath(cwd)
+	}
+	set, outcome := projects.Discover(discoverFrom)
+	// What the grounded review may read (review_commit_scope.go); nil, no
+	// limit, on the fast pass, whose model opens no files.
+	var readable *boundary.Boundary
 	switch {
 	case outcome == projects.OutcomeRootsFound:
+		if !fast {
+			reviewed, folders, err := rcReviewFolders(set, rcWorktreeRoot(cwd))
+			if err != nil {
+				return err
+			}
+			defer folders.Close()
+			fmt.Fprint(os.Stderr, rcLeftOutNote(set, reviewed))
+			set, readable = reviewed, folders
+		}
 		if err := set.Open(); err != nil {
 			return fmt.Errorf("opening projects: %w", err)
 		}
@@ -402,7 +419,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "  merge commit: intent taken from %d commit(s) in %s..%s\n",
 			len(rangeSubjects), reviewCommitBase, rcShort(hash))
 	}
-	diff, rawDiff := rcCommitDiff(reviewCommitBase, ref, maxReviewCommitDiffBytes)
+	diff, rawDiff, diffSize := rcCommitDiff(reviewCommitBase, ref, maxReviewCommitDiffBytes)
 	if strings.TrimSpace(diff) == "" && reviewCommitLocal && len(args) == 0 {
 		return fmt.Errorf("nothing to review: no unpushed or uncommitted changes against %s", reviewCommitBase)
 	}
@@ -416,6 +433,13 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 	// ("2152 — ..."), which rcGroundIssue holds — visible in the inbox, but not
 	// counted, so two genuine bugs would have shipped under a green badge.
 	added, removed, files := rcCommitDiffStat(reviewCommitBase, ref)
+	if diffSize.FindersFiles != nil {
+		finderFiles, identifyErr := rcFinderFilesOf(reviewCommitBase, ref, diffSize.FindersFiles, files)
+		if identifyErr != nil {
+			fmt.Fprintf(os.Stderr, "  part of the diff was left out, and of which files is unknown: %v\n", identifyErr)
+		}
+		diffSize.FindersFiles = finderFiles
+	}
 	changedPaths := make([]string, 0, len(files))
 	for _, df := range files {
 		changedPaths = append(changedPaths, df.Path)
@@ -567,6 +591,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		runProfile = rcProfileSmall
 	}
 	rcRunStart(risk, runProfile, rcRunStageModels(stageModels, reviewCommitFormat == "json"))
+	rcRun.reviewDiff(diffSize)
 
 	// The pull request description a person would write, asked for beside the
 	// review (review_commit_description.go); only a bundle carries it, and
@@ -652,9 +677,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// When the code has not changed, only what the base changed
 			// under it that it calls.
 			if !rcReReviewUnchanged(rcPriorFromEnv(), rcPathsOf(files), rcChangedSince) {
-				chain = rcReReviewRelated(rcPriorFromEnv(), focus, asGraphDB(set.Primary().DB), set.Primary().Path)
+				chain = rcReReviewRelated(rcPriorFromEnv(), focus, asGraphDB(set.Primary().DB), set.Primary().Path, readable)
 			} else {
-				chain = rcReCheckBaseChain(rcPriorFromEnv(), rcPathsOf(files), asGraphDB(set.Primary().DB), set.Primary().Path)
+				chain = rcReCheckBaseChain(rcPriorFromEnv(), rcPathsOf(files), asGraphDB(set.Primary().DB), set.Primary().Path, readable)
 			}
 		}
 		sweep := rcStartSweep(ctx, prov, model, intent, reviewCommitBase, ref, rcSweepFocus(focus, chain))
@@ -676,7 +701,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		// The graph is asked only when the lane is on.
 		var coveringTests func(sourcePath string) []string
 		if testPackOn {
-			coveringTests = rcGraphCoveringTests(asGraphDB(set.Primary().DB), set.Primary().Path)
+			coveringTests = rcGraphCoveringTests(asGraphDB(set.Primary().DB), set.Primary().Path, readable)
 		}
 		testLane := newRcTestLane(testPackOn, rcTestLaneConfig{
 			FinderModel:     stageModels[rcStageSpecTests],
@@ -690,7 +715,7 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			RawDiff:         rawDiff,
 			RunAgent:        rcRunAgent,
 		})
-		raw, inc, err = rcRunReviewAgent(gateCtx, set, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane, trace)
+		raw, inc, err = rcRunReviewAgent(gateCtx, set, readable, prov, model, hash, authorContext, intent, hosts, diff, rcPathsOf(files), focus, chain, sweep, testLane, trace)
 		if err != nil {
 			return err
 		}
@@ -877,6 +902,12 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 		}
 		run := rcRunSnapshot()
 		run.IncompleteStage = rcRunIncompleteStage(reason, fast)
+		if run.Diff != nil && len(run.Diff.FindersFiles) > 0 && inc != nil {
+			size := *run.Diff // the recorder's own copy stays as it is
+			size.FindersFiles = rcMarkOpened(size.FindersFiles, inc.Views, repoRoot, rcWorktreeRoot(cwd),
+				func(path string) ([]string, bool) { return rcFileLines(hash, path) })
+			run.Diff = &size
+		}
 		partial, partialReasons := rcPartialFields(run)
 		// incomplete rides along because the counts cannot carry it: a run
 		// that stopped before its conclusion emits no risks, no decisions and
@@ -920,8 +951,9 @@ func runReviewCommit(cmd *cobra.Command, args []string) error {
 			// run source, the depth and model set the server chose, the risk
 			// level and its reasons, the profile's hash, each stage's
 			// configured and answering model, effort, time, retries and
-			// truncations, every failover, the summarising model, and the
-			// stage an unfinished review stopped in (review_commit_run.go).
+			// truncations, every failover, the summarising model, the
+			// stage an unfinished review stopped in, and the diff's size at
+			// each stage that reads it (review_commit_run.go).
 			// Taken after the description, the last model call.
 			Run *rcRunReport `json:"run,omitempty"`
 			// Partial says part of the review failed (review_commit_partial.go),
@@ -1118,9 +1150,11 @@ func rcRepoHeader(repo string) string {
 // focus, when not nil, is a re-review's files to read again
 // (review_commit_rescope.go): the turn budget and the coverage gate are sized
 // to it rather than to every changed file.
+//
+// readable limits every file the review opens (review_commit_scope.go).
 // trace records what each stage decides about each finding, for the
 // benchmark (review_commit_trace.go); nil records nothing.
-func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane, trace *rcTrace) (string, *rcIncomplete, error) {
+func rcRunReviewAgent(ctx context.Context, set *projects.Set, readable *boundary.Boundary, prov provider.Provider, model, hash, sourceContext, intent, hosts, diff string, changed, focus []string, chain []rcChained, sweep <-chan rcSweepResult, testLane *rcTestLane, trace *rcTrace) (string, *rcIncomplete, error) {
 	scope := rcReviewablePaths(rcReviewScope(changed, focus), changed)
 	publicationCtx := ctx
 	primary := set.Primary()
@@ -1221,7 +1255,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	var npmSrc []rcNpmSource
 	if deps := rcChangedNpmDeps(diff); len(deps) > 0 {
 		phase := time.Now()
-		npmSrc = rcFetchNpmSources(ctx, primary.Path, deps)
+		npmSrc = rcFetchNpmSources(ctx, primary.Path, deps, readable)
 		user.WriteString(rcNpmSourceBlock(npmSrc))
 		fmt.Fprintf(os.Stderr, "  npm packages: %d of %d read (%s)\n", len(npmSrc), len(deps), time.Since(phase).Round(time.Millisecond))
 	}
@@ -1244,7 +1278,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// structure. Best-effort — an empty body just skips injection.
 	var injected string
 	if gdb != nil {
-		injected = planner.BuildInjectedContext(user.String(), gdb, planner.LoadCommandIndex(primary.Path))
+		injected = planner.BuildInjectedContext(user.String(), gdb, planner.LoadCommandIndexIn(readable, primary.Path))
 	}
 
 	// Session + run-log plumbing so the review shows up in `kai run summary`
@@ -1264,9 +1298,12 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	opts := agent.Options{
 		Projects:  set,
 		Workspace: primary.Path,
-		Provider:  prov,
-		Model:     model,
-		Graph:     gdb,
+		// Every finder, the coverage gate and the test lane copy these options,
+		// so all of them read within it.
+		Boundary: readable,
+		Provider: prov,
+		Model:    model,
+		Graph:    gdb,
 		// The harness's review lane: prepends the review-mode system prompt,
 		// scopes graph context to changed functions, and whitelists the
 		// read-only tool set (+ kai_impact / kai_diff). ReadOnly is belt and
@@ -1322,9 +1359,13 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	// tightens. Zero-value Speed resolves KAI_SPEED → thorough (a no-op).
 	agent.ApplyEffort(&opts, 0)
 
-	// A second finder on another model family reviews beside the first
-	// (review_commit_ensemble.go); its issues join the draft before the check.
-	second := rcStartSecondFinder(ctx, publicationCtx, opts, prov)
+	// A second finder on another model family reviews beside the first, or
+	// after it with rcFinder2AfterMain (review_commit_ensemble.go); its issues
+	// join the draft before the check.
+	var second *rcSecondFinder
+	if !rcFinder2AfterMain {
+		second = rcStartSecondFinder(ctx, publicationCtx, opts, prov)
+	}
 	// Specialist finders review beside both, each with one focus
 	// (review_commit_specialists.go); off unless a stage names a model.
 	specialists := rcStartSpecialists(ctx, publicationCtx, opts, prov)
@@ -1364,7 +1405,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		// than let it bill to its deadline (Kai's review of #188).
 		rcStopSecondFinder(second)
 		rcStopSpecialists(specialists)
-		return "", rcRunFailure(model, res, err, time.Since(started), primary.Path), nil
+		return "", rcRunFailure(model, res, err, time.Since(started), primary.Path, readable), nil
 	}
 	fmt.Fprintln(os.Stderr)
 	// A failover holds for the rest of this run: the coverage gate and the
@@ -1379,7 +1420,8 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		FinishReason: string(res.FinishReason),
 		Elapsed:      time.Since(started),
 		Turns:        rcTurns(res.Transcript),
-		FilesRead:    rcFilesRead(res.Transcript, primary.Path),
+		FilesRead:    rcFilesRead(res.Transcript, primary.Path, readable),
+		Views:        rcViews(res.Transcript),
 	}
 	raw := rcRestoreCodaMarker(strings.TrimSpace(res.FinalText))
 
@@ -1459,7 +1501,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 				// grounded run rather than silently never firing.
 				inc.Elapsed = time.Since(started)
 				inc.Turns = rcTurns(res2.Transcript)
-				inc.FilesRead = rcMergeFilesRead(inc.FilesRead, rcFilesRead(res2.Transcript, primary.Path))
+				inc.FilesRead = rcMergeFilesRead(inc.FilesRead, rcFilesRead(res2.Transcript, primary.Path, readable))
 				transcript = res2.Transcript
 				// Adopt the second answer only when it is a WHOLE review. A
 				// second pass that ran out of turns mid-write can carry the
@@ -1468,7 +1510,14 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 				// finding. When it is not usable the first review stands and
 				// the fallback below still gets the gate's transcript, so the
 				// files it opened are not lost either.
-				raw, inc.FinishReason, _ = rcMergeGate(raw, res2.FinalText, string(res2.FinishReason))
+				var adopted bool
+				raw, inc.FinishReason, adopted = rcMergeGate(raw, res2.FinalText, string(res2.FinishReason))
+				// What this pass viewed is behind the published review only
+				// when that review is this pass's answer or is about to be
+				// written from its transcript.
+				if adopted || rcNeedsConclusion(raw) {
+					inc.Views = append(inc.Views, rcViews(res2.Transcript)...)
+				}
 				if still := rcUnopenedChanged(scope, inc.FilesRead); len(still) > 0 {
 					fmt.Fprintf(os.Stderr, "  coverage gate: %d file(s) still unopened\n", len(still))
 				}
@@ -1524,6 +1573,16 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 	if rcUsableCoda(raw) {
 		finders.addAll(rcIssuesOf(raw), rcFinderMain)
 		trace.proposeDraft(rcFinderMain, inc.Model, rcIssuesOf(raw), fromProse)
+	}
+	if rcFinder2AfterMain {
+		deadline, _ := ctx.Deadline()
+		second = rcStartSeededFinder(ctx, publicationCtx, opts, prov, transcript, time.Until(deadline))
+	}
+	if !rcUsableCoda(raw) {
+		// The main finder wrote nothing to publish, so whatever is published
+		// instead (the second finder's review, the sweep's points) does not
+		// rest on what it viewed.
+		inc.Views = nil
 	}
 	raw = rcWithSecondFinder(raw, rcAwaitSecondFinder(second), finders, trace)
 	specIssues, specBy := rcAwaitSpecialists(specialists, trace)
@@ -1608,7 +1667,9 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		if rcSaveCheckInputOn() {
 			checkInput = rcNewCheckInput(publicationCtx, gateModel, raw, checkSources, extra, sandbox != nil, sw.Issues)
 		}
-		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, trace)
+		gateWork := &rcGateWork{}
+		res, err := rcChallengeReviewWith(publicationCtx, prov, gateModel, raw, checkSources, extra, sandbox, gateWork, trace)
+		gateWork.record(rcRun, rcGateStage(publicationCtx))
 		if err == nil {
 			res.CheckInput = checkInput
 			if n := rcWithholdUnsettledSweep(res, sw.Issues); n > 0 {
@@ -1623,7 +1684,7 @@ func rcRunReviewAgent(ctx context.Context, set *projects.Set, prov provider.Prov
 		}
 		// The check settled what is true; the selection step chooses what is
 		// worth publishing (review_commit_ensemble.go).
-		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res)
+		ranked := rcRankSupported(publicationCtx, prov, intent, diff, len(changed), res, rcRun)
 		// Then only what is in the change and, when both sweeps read the
 		// diff, what more than one proposal raised (review_commit_publish.go).
 		rcRecordProposers(res, finders)
@@ -2029,6 +2090,8 @@ type rcIncomplete struct {
 	Elapsed     time.Duration
 	Turns       int
 	FilesRead   []string
+	// Views is what the run's file views answered (review_commit_views.go).
+	Views []rcView
 	// Challenge is the gate's structured record when it PUBLISHED a review.
 	// Unlike ChallengeFailure, the review body is real and kept; items it
 	// could not settle are listed in it under "Could not verify".
@@ -2120,7 +2183,7 @@ func rcCoverageOf(inc *rcIncomplete) *rcCoverage {
 // is kept, because the cost is asymmetric: an extra entry slightly overstates
 // what was read, while a wrongly dropped one makes changedFilesNotListed
 // accuse the review of skipping a file it actually opened.
-func rcFilesRead(transcript []message.Message, root string) []string {
+func rcFilesRead(transcript []message.Message, root string, readable *boundary.Boundary) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range transcript {
@@ -2141,7 +2204,7 @@ func rcFilesRead(transcript []message.Message, root string) []string {
 					continue
 				}
 				seen[p] = true
-				if rcIsDir(root, p) {
+				if rcIsDir(root, p, readable) {
 					continue
 				}
 				out = append(out, p)
@@ -2157,7 +2220,7 @@ func rcFilesRead(transcript []message.Message, root string) []string {
 // Answers only what the filesystem confirms: a stat that fails, for any reason,
 // is not a directory as far as this is concerned. See rcFilesRead for why the
 // uncertain case keeps the entry rather than dropping it.
-func rcIsDir(root, p string) bool {
+func rcIsDir(root, p string, readable *boundary.Boundary) bool {
 	full := p
 	if !filepath.IsAbs(full) {
 		if root == "" {
@@ -2165,7 +2228,7 @@ func rcIsDir(root, p string) bool {
 		}
 		full = filepath.Join(root, p)
 	}
-	fi, err := os.Stat(full)
+	fi, err := readable.Stat(full)
 	return err == nil && fi.IsDir()
 }
 
@@ -2714,7 +2777,9 @@ func rcCommitMeta(ref string) (hash, subject, body string, err error) {
 }
 
 // raw is git's whole diff, so the new-host check still sees omitted and cut-off files.
-func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string) {
+// size is both diffs' sizes for the run report, and the changed files when any
+// of them was cut or shortened; its RankBytes is left 0.
+func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	var out []byte
 	var err error
 	if strings.TrimSpace(base) != "" {
@@ -2723,18 +2788,22 @@ func rcCommitDiff(base, ref string, maxBytes int) (diff, raw string) {
 		out, err = exec.Command("git", "--no-pager", "show", "--no-color", "--format=", ref).Output()
 	}
 	if err != nil || len(out) == 0 {
-		return "", ""
+		return "", "", rcRunDiff{}
 	}
 	return rcSplitCommitDiff(string(out), maxBytes)
 }
 
-func rcSplitCommitDiff(out string, maxBytes int) (diff, raw string) {
+func rcSplitCommitDiff(out string, maxBytes int) (diff, raw string, size rcRunDiff) {
 	// Before the cut, so a lockfile cannot push code past maxBytes.
-	d := rcDropUnreviewable(out)
-	if len(d) > maxBytes {
-		return d[:maxBytes] + "\n... (diff truncated)\n", out
+	d, sections := rcRenderReviewDiff(out)
+	size = rcRunDiff{RawBytes: len(out), Bytes: len(d), FindersBytes: min(len(d), maxBytes)}
+	if len(d) > maxBytes || rcAnyReduced(sections) {
+		size.FindersFiles = rcFinderFiles(sections, size.FindersBytes)
 	}
-	return d, out
+	if len(d) > maxBytes {
+		return d[:maxBytes] + "\n... (diff truncated)\n", out, size
+	}
+	return d, out, size
 }
 
 func rcCommitDiffStat(base, ref string) (added, removed int, files []finding.DiffFile) {

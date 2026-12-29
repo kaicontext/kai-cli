@@ -51,6 +51,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaicontext/kai-engine/boundary"
 	"github.com/kaicontext/kai-engine/graph"
 )
 
@@ -903,7 +904,7 @@ func rcResolveKeys(keys map[string][]rcChangedKey, root string) map[string][]rcC
 // rcReReviewRelated works out a scoped re-review's related files: what changed
 // in the focus since the previous review, then who it can break. nil when
 // there is no focus or chaining is off.
-func rcReReviewRelated(prior *rcPrior, focus []string, gdb *graph.DB, root string) []rcChained {
+func rcReReviewRelated(prior *rcPrior, focus []string, gdb *graph.DB, root string, readable *boundary.Boundary) []rcChained {
 	max := rcChainMax()
 	if prior == nil || focus == nil || max <= 0 {
 		return nil
@@ -918,7 +919,7 @@ func rcReReviewRelated(prior *rcPrior, focus []string, gdb *graph.DB, root strin
 	diff := rcSinceDiff(prior.Head, root, focus)
 	in := rcChainInputs{Symbols: rcSinceSymbols(diff), Keys: rcResolveKeys(rcSinceKeys(diff), root), Code: rcSinceCode(diff)}
 	deadline := time.Now().Add(rcChainBudget)
-	g := rcChainGraphFor(gdb, root, deadline)
+	g := rcChainGraphFor(gdb, root, readable, deadline)
 	started := time.Now()
 	// Base changes to pull-request files the focus uses rank ahead of the rest:
 	// a base merge breaking the pull request's unchanged code is the defect the
@@ -945,9 +946,9 @@ func rcRelatedLog(chain []rcChained, took time.Duration) string {
 	return fmt.Sprintf("  re-review: related files worked out in %s (%d from base changes)\n", took.Round(time.Millisecond), base)
 }
 
-func rcChainGraphFor(gdb *graph.DB, root string, deadline time.Time) rcChainGraph {
+func rcChainGraphFor(gdb *graph.DB, root string, readable *boundary.Boundary, deadline time.Time) rcChainGraph {
 	if gdb != nil {
-		return rcGrepFallback{rcChainGraph: newRCGraphChain(gdb, root), root: root, deadline: deadline}
+		return rcGrepFallback{rcChainGraph: newRCGraphChain(gdb, root, readable), root: root, deadline: deadline}
 	}
 	return rcGrepFallback{root: root, deadline: deadline}
 }
@@ -965,14 +966,14 @@ var rcRawChangedSince = rcGitChangedSince
 // main the base may have changed functions outside the pull request that its
 // files call: there its unchanged code can break. nil when nothing the base
 // changed is called from the pull request, or chaining is off.
-func rcReCheckBaseChain(prior *rcPrior, changed []string, gdb *graph.DB, root string) []rcChained {
+func rcReCheckBaseChain(prior *rcPrior, changed []string, gdb *graph.DB, root string, readable *boundary.Boundary) []rcChained {
 	max := rcChainMax()
 	if prior == nil || max <= 0 {
 		return nil
 	}
 	started := time.Now()
 	deadline := started.Add(rcChainBudget)
-	chain := rcReCheckBaseChainIn(prior, changed, rcChainGraphFor(gdb, root, deadline), root, max)
+	chain := rcReCheckBaseChainIn(prior, changed, rcChainGraphFor(gdb, root, readable, deadline), root, max)
 	if time.Now().After(deadline) {
 		fmt.Fprintf(os.Stderr, "  re-check: base-change lookups stopped at their %s budget; %d found\n", rcChainBudget, len(chain))
 	} else if len(chain) > 0 {
@@ -1226,16 +1227,17 @@ var rcWordGrep = func(name, root string) []string {
 // rcGraphChain is rcChainGraph over the review's code graph, scoped to its
 // current snapshot so files a branch move deleted are not listed.
 type rcGraphChain struct {
-	db    *graph.DB
-	root  string
-	snap  []byte
-	files map[string]bool // node ids (as strings) of the snapshot's files; lazy
-	paths map[string]bool // path → in the snapshot, as looked up (inSnapshot)
-	text  map[string]string
+	db       *graph.DB
+	root     string
+	readable *boundary.Boundary // what its files are read through
+	snap     []byte
+	files    map[string]bool // node ids (as strings) of the snapshot's files; lazy
+	paths    map[string]bool // path → in the snapshot, as looked up (inSnapshot)
+	text     map[string]string
 }
 
-func newRCGraphChain(db *graph.DB, root string) *rcGraphChain {
-	return &rcGraphChain{db: db, root: root, snap: db.CurrentSnapshotID(), text: map[string]string{}}
+func newRCGraphChain(db *graph.DB, root string, readable *boundary.Boundary) *rcGraphChain {
+	return &rcGraphChain{db: db, root: root, readable: readable, snap: db.CurrentSnapshotID(), text: map[string]string{}}
 }
 
 func (g *rcGraphChain) into(path string, types ...graph.EdgeType) []string {
@@ -1344,7 +1346,7 @@ func (g *rcGraphChain) read(path string) string {
 	if t, ok := g.text[path]; ok {
 		return t
 	}
-	b, _ := os.ReadFile(filepath.Join(g.root, path))
+	b, _ := g.readable.ReadFile(filepath.Join(g.root, path)) // unreadable reads as empty: no call site found in it
 	g.text[path] = string(b)
 	return g.text[path]
 }
