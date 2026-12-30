@@ -25,6 +25,20 @@ const rcPublishRadius = 3
 // rcDuplicateOfRe reads the check's fold of a repeat ("Duplicate of issue N").
 var rcDuplicateOfRe = regexp.MustCompile(`^Duplicate of issue \[?(\d+)`)
 
+// rcDuplicateTarget is the index of the issue that a check's reason calls its
+// own a repeat of, among the issueCount issues of its batch.
+func rcDuplicateTarget(reason string, issueCount int) (index int, ok bool) {
+	match := rcDuplicateOfRe.FindStringSubmatch(reason)
+	if match == nil {
+		return 0, false
+	}
+	number, err := strconv.Atoi(match[1])
+	if err != nil || number < 1 || number > issueCount {
+		return 0, false
+	}
+	return number - 1, true
+}
+
 // rcRepeatOfRe reads the selection step's fold of a repeat, after its prefix
 // ("repeat of N", "covered by N").
 var rcRepeatOfRe = regexp.MustCompile(`(?i)^(?:repeat of|covered by)\s*\[?(\d+)`)

@@ -26,10 +26,47 @@ func rcUnassessedAllegations(result *rcChallengeResult) []rcAllegationResult {
 	return unassessed
 }
 
+// rcSentBackAllegations reports, by index, the allegations a correction settles:
+// those with no check, those with an invalid citation, the contradicted
+// refutations, and those tied to any of these as duplicates.
+//
+// "Duplicate of issue N" does not say whether the defect is real, only that
+// issue N carries it, so one answer has to settle both. Taken from two answers,
+// each could be refuted as a repeat of the other, and the defect lost. A defect
+// the original answer confirmed is not reopened: it is there to be repeated.
+func rcSentBackAllegations(original, corrected *rcChallengeResult, contradicted []rcVerdictProblem) []bool {
+	issueCount := len(original.Allegations)
+	sentBack := make([]bool, issueCount)
+	for i, allegation := range original.Allegations {
+		sentBack[i] = allegation.unassessed || allegation.invalidCitation
+	}
+	for _, problem := range contradicted {
+		sentBack[problem.Index] = true
+	}
+	// Each reopened allegation can reopen the next one in a chain of duplicates.
+	for reopened := true; reopened; {
+		reopened = false
+		reopen := func(index int) {
+			if !sentBack[index] && original.Allegations[index].Status != rcStatusSupported {
+				sentBack[index], reopened = true, true
+			}
+		}
+		for i := range issueCount {
+			if target, ok := rcDuplicateTarget(original.Allegations[i].Reason, issueCount); ok && sentBack[target] {
+				reopen(i)
+			}
+			if target, ok := rcDuplicateTarget(corrected.Allegations[i].Reason, issueCount); ok && sentBack[i] {
+				reopen(target)
+			}
+		}
+	}
+	return sentBack
+}
+
 // rcApplyCorrection is the original answer's result with the corrected answer's
-// verdicts on the items that were sent back: those with no check, those with an
-// invalid citation, and the contradicted refutations. Both results must come
-// from the same issues and decisions.
+// verdicts on the items that were sent back (rcSentBackAllegations; a decision
+// is sent back when it has no entry or an invalid citation). Both results must
+// come from the same issues and decisions.
 //
 // Every other verdict stands as first given, whether the correction leaves it
 // out or changes it. It was valid, and a model asked to fix something else has
@@ -48,17 +85,13 @@ func rcApplyCorrection(original, corrected *rcChallengeResult, contradicted []rc
 		match:       rcWorstMatch([]*rcChallengeResult{original, corrected}),
 		proposed:    min(original.proposed, corrected.proposed),
 	}
-	contradictedAllegation := map[int]bool{}
-	for _, problem := range contradicted {
-		contradictedAllegation[problem.Index] = true
-	}
+	sentBackAllegations := rcSentBackAllegations(original, corrected, contradicted)
 	for i, allegation := range corrected.Allegations {
 		first := original.Allegations[i]
-		sentBack := first.unassessed || first.invalidCitation || contradictedAllegation[i]
-		if sentBack && !allegation.unassessed {
+		if sentBackAllegations[i] && !allegation.unassessed {
 			result.Allegations[i] = allegation
 		} else if first.Status != allegation.Status {
-			fmt.Fprintf(os.Stderr, "  challenge: kept the first answer's verdict, %s, over the correction's — %s\n", first.Status, first.Issue)
+			fmt.Fprintf(os.Stderr, "  challenge: the first answer's verdict stands, %s — %s\n", first.Status, first.Issue)
 		}
 	}
 	for i, decision := range corrected.Decisions {
@@ -67,7 +100,7 @@ func rcApplyCorrection(original, corrected *rcChallengeResult, contradicted []rc
 		if sentBack && !decision.unassessed {
 			result.Decisions[i] = decision
 		} else if first.Status != decision.Status {
-			fmt.Fprintf(os.Stderr, "  challenge: kept the first answer's verdict, %s, over the correction's — decision: %s\n", first.Status, first.Decision)
+			fmt.Fprintf(os.Stderr, "  challenge: the first answer's verdict stands, %s — decision: %s\n", first.Status, first.Decision)
 		}
 	}
 	rcFinalize(result)

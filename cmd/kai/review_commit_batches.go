@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -259,10 +258,8 @@ func rcMergeBatches(batches [][]string, decisions []string, results []*rcChallen
 		// numbers allegations across all of them.
 		offset := len(merged.Allegations)
 		for _, a := range r.Allegations {
-			if m := rcDuplicateOfRe.FindStringSubmatch(a.Reason); m != nil {
-				if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(batch) {
-					a.DuplicateOf = offset + n
-				}
+			if target, ok := rcDuplicateTarget(a.Reason, len(batch)); ok {
+				a.DuplicateOf = offset + target + 1
 			}
 			merged.Allegations = append(merged.Allegations, a)
 		}

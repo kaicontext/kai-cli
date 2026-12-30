@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -212,6 +213,74 @@ func TestCorrectionChangesOnlyWhatWasSentBack(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// "Duplicate of issue N" only says that issue N carries the defect, so an issue
+// and its duplicate are settled by the same answer: with one verdict from each,
+// both could be refuted and the defect lost.
+func TestCorrectionSettlesDuplicatesTogether(t *testing.T) {
+	supported := rcAllegationResult{Status: rcStatusSupported, Reason: "the sources show it"}
+	refuted := rcAllegationResult{Status: rcStatusRefuted, Reason: "the trigger is hypothetical"}
+	missing := rcAllegationResult{Status: rcStatusUnresolved, unassessed: true}
+	badlyCited := rcAllegationResult{Status: rcStatusUnresolved, Reason: "citation 1 could not be resolved", invalidCitation: true}
+	duplicateOf := func(number int) rcAllegationResult {
+		return rcAllegationResult{Status: rcStatusRefuted, Reason: fmt.Sprintf("Duplicate of issue %d: the same missing check.", number)}
+	}
+	for _, tc := range []struct {
+		name            string
+		first, second   []rcAllegationResult
+		wantFromSecond  []bool
+		wantPublishable int // the issue that must carry the defect, from 1
+	}{
+		{
+			name:  "the correction swaps an issue and its duplicate",
+			first: []rcAllegationResult{badlyCited, duplicateOf(1)}, second: []rcAllegationResult{duplicateOf(2), supported},
+			wantFromSecond: []bool{true, true}, wantPublishable: 2,
+		},
+		{
+			name:  "the correction refutes the issue but not its duplicate",
+			first: []rcAllegationResult{missing, duplicateOf(1)}, second: []rcAllegationResult{refuted, supported},
+			wantFromSecond: []bool{true, true}, wantPublishable: 2,
+		},
+		{
+			name:  "a chain of duplicates, against the order of the issues",
+			first: []rcAllegationResult{duplicateOf(2), duplicateOf(3), missing}, second: []rcAllegationResult{supported, refuted, refuted},
+			wantFromSecond: []bool{true, true, true}, wantPublishable: 1,
+		},
+		{
+			name:  "the correction moves the defect to an issue refuted at first",
+			first: []rcAllegationResult{missing, refuted}, second: []rcAllegationResult{duplicateOf(2), supported},
+			wantFromSecond: []bool{true, true}, wantPublishable: 2,
+		},
+		{
+			name:  "a confirmed defect is not reopened by its duplicate",
+			first: []rcAllegationResult{missing, supported}, second: []rcAllegationResult{duplicateOf(2), refuted},
+			wantFromSecond: []bool{true, false}, wantPublishable: 2,
+		},
+		{
+			name:  "a duplicate of an issue that was not sent back",
+			first: []rcAllegationResult{missing, supported, duplicateOf(2)}, second: []rcAllegationResult{refuted, supported, supported},
+			wantFromSecond: []bool{true, false, false}, wantPublishable: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := &rcChallengeResult{Allegations: tc.first, match: finding.MatchPartial, proposed: 3}
+			corrected := &rcChallengeResult{Allegations: tc.second, match: finding.MatchPartial, proposed: 3}
+			result := rcApplyCorrection(original, corrected, nil)
+			for i, got := range result.Allegations {
+				want := tc.first[i]
+				if tc.wantFromSecond[i] {
+					want = tc.second[i]
+				}
+				if got.Status != want.Status || got.Reason != want.Reason {
+					t.Errorf("issue %d is %s (%s), want %s (%s)", i+1, got.Status, got.Reason, want.Status, want.Reason)
+				}
+			}
+			if got := result.Allegations[tc.wantPublishable-1].Status; got != rcStatusSupported {
+				t.Errorf("the defect was lost: issue %d is %s", tc.wantPublishable, got)
+			}
+		})
 	}
 }
 
