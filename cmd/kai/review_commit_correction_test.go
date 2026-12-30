@@ -134,17 +134,10 @@ func TestChecksBoundsFollowTheBatch(t *testing.T) {
 	}
 }
 
-// A correction that sends only the missing check omits the decisions too. Their
-// verdicts are kept, and the review is no more favourable than either answer.
-func TestCorrectionKeepsOmittedDecisionVerdicts(t *testing.T) {
-	first := rcCDChecks()
-	first.Checks = first.Checks[:1]
-	first.IntentMatch, first.MergeReady = "diverges", 2
-	first.Decisions = []rcDecisionCheck{{Decision: rcTestDecision, Verdict: "supported", Reason: "the diff prefixes cd", Evidence: []rcCheckEvidence{{Source: 1, LineStart: 1, LineEnd: 1}}}}
-	second := rcCDChecks()
-	second.Checks = second.Checks[1:]
-	second.IntentMatch, second.MergeReady = "verified", 5
-
+// rcReviewWithCorrection checks a draft of rcCDIssues and rcTestDecision with a
+// model that answers first, and then second when asked for a correction.
+func rcReviewWithCorrection(t *testing.T, first, second rcChallengeAnswer) *rcChallengeResult {
+	t.Helper()
 	calls := 0
 	challenger := rcChallengeProvider{send: func(context.Context, provider.Request) (provider.Response, error) {
 		calls++
@@ -161,13 +154,105 @@ func TestCorrectionKeepsOmittedDecisionVerdicts(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("made %d calls, want the check and one correction", calls)
 	}
-	if len(result.Decisions) != 1 || result.Decisions[0].Status != rcStatusSupported {
-		t.Fatalf("the decision's verdict was lost: %+v", result.Decisions)
+	return result
+}
+
+// rcAnswerWithDecision refutes the first issue and supports the second and the
+// decision, all on valid evidence.
+func rcAnswerWithDecision() rcChallengeAnswer {
+	answer := rcCDChecks()
+	answer.Decisions = []rcDecisionCheck{{Decision: rcTestDecision, Verdict: "supported", Reason: "the diff prefixes cd", Evidence: []rcCheckEvidence{{Source: 1, LineStart: 1, LineEnd: 1}}}}
+	return answer
+}
+
+// A correction settles the item it was asked about and nothing else. Whatever
+// it does to a valid verdict, the confirmed defect and the decision stay
+// published as the first answer gave them.
+func TestCorrectionChangesOnlyWhatWasSentBack(t *testing.T) {
+	invalidCitation := []rcCheckEvidence{{Source: 1, LineStart: 1, LineEnd: 99}}
+	for _, sentBack := range []struct {
+		name   string
+		break_ func(*rcChallengeAnswer)
+	}{
+		{"missing check", func(first *rcChallengeAnswer) { first.Checks = first.Checks[1:] }},
+		{"invalid citation", func(first *rcChallengeAnswer) { first.Checks[0].Evidence = invalidCitation }},
+		{"contradicted refutation", func(first *rcChallengeAnswer) { first.Checks[0].Reason = "This is a defect." }},
+	} {
+		for _, correction := range []struct {
+			name   string
+			change func(*rcChallengeAnswer)
+		}{
+			{"refutes the rest", func(second *rcChallengeAnswer) {
+				second.Checks[1].Verdict, second.Decisions[0].Verdict = "refuted", "refuted"
+			}},
+			{"leaves the rest unverified", func(second *rcChallengeAnswer) {
+				second.Checks[1].Verdict, second.Decisions[0].Verdict = "unverified", "unverified"
+			}},
+			{"cites nothing real for the rest", func(second *rcChallengeAnswer) {
+				second.Checks[1].Evidence, second.Decisions[0].Evidence = invalidCitation, invalidCitation
+			}},
+			{"omits the rest", func(second *rcChallengeAnswer) {
+				second.Checks, second.Decisions = second.Checks[:1], nil
+			}},
+		} {
+			t.Run(sentBack.name+", correction "+correction.name, func(t *testing.T) {
+				first, second := rcAnswerWithDecision(), rcAnswerWithDecision()
+				sentBack.break_(&first)
+				second.Checks[0].Reason = "corrected"
+				correction.change(&second)
+				result := rcReviewWithCorrection(t, first, second)
+				if corrected := result.Allegations[0]; corrected.Status != rcStatusRefuted || corrected.Reason != "corrected" {
+					t.Errorf("the item sent back was not corrected: %+v", corrected)
+				}
+				if kept := result.Allegations[1]; kept.Status != rcStatusSupported || !strings.Contains(findingsSection(result.Review), "### "+rcEscapeIssue) {
+					t.Errorf("a confirmed defect was lost: %+v\n%s", kept, result.Review)
+				}
+				if kept := result.Decisions[0]; kept.Status != rcStatusSupported || !strings.Contains(result.Review, "## Decisions (need your call)\n- "+rcTestDecision) {
+					t.Errorf("a confirmed decision was lost: %+v\n%s", kept, result.Review)
+				}
+			})
+		}
 	}
-	if result.match != finding.MatchDiverges || result.proposed != 2 {
-		t.Errorf("intent %s, readiness %d; want the less favourable diverges, 2", result.match, result.proposed)
+}
+
+// A decision with an invalid citation is sent back like an allegation, and the
+// correction's verdict on it counts.
+func TestCorrectionSettlesADecisionSentBack(t *testing.T) {
+	first := rcAnswerWithDecision()
+	first.Decisions[0].Evidence = []rcCheckEvidence{{Source: 1, LineStart: 1, LineEnd: 99}}
+	result := rcReviewWithCorrection(t, first, rcAnswerWithDecision())
+	if decision := result.Decisions[0]; decision.Status != rcStatusSupported {
+		t.Fatalf("the decision sent back was not corrected: %+v", decision)
 	}
-	if !strings.Contains(result.Review, "## Decisions (need your call)\n- "+rcTestDecision) || !strings.Contains(findingsSection(result.Review), "### "+rcEscapeIssue) {
-		t.Errorf("the review does not hold both answers' verdicts:\n%s", result.Review)
+}
+
+// The review built from both answers says what either one covered, and is no
+// more favourable than either, whichever of them that is.
+func TestCorrectionCombinesCoverageAndVerdict(t *testing.T) {
+	favourable, unfavourable := rcAnswerWithDecision(), rcAnswerWithDecision()
+	favourable.IntentMatch, favourable.MergeReady = "verified", 3
+	favourable.Scope, favourable.Limitations = []string{"both sources", "the diff"}, nil
+	unfavourable.IntentMatch, unfavourable.MergeReady = "diverges", 2
+	unfavourable.Scope, unfavourable.Limitations = []string{"both sources"}, []string{"did not open the PTY backend"}
+
+	for _, tc := range []struct {
+		name          string
+		first, second rcChallengeAnswer
+	}{
+		{"first answer less favourable", unfavourable, favourable},
+		{"correction less favourable", favourable, unfavourable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.first.Checks = tc.first.Checks[1:]
+			result := rcReviewWithCorrection(t, tc.first, tc.second)
+			if result.match != finding.MatchDiverges || result.proposed != 2 {
+				t.Errorf("intent %s, readiness %d; want diverges, 2", result.match, result.proposed)
+			}
+			for _, want := range []string{"## Scope\n- both sources\n- the diff\n\n", "## Limitations\n- did not open the PTY backend\n"} {
+				if !strings.Contains(result.Review, want) {
+					t.Errorf("the review does not say %q:\n%s", want, result.Review)
+				}
+			}
+		})
 	}
 }

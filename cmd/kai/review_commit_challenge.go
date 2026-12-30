@@ -268,8 +268,10 @@ type rcAllegationResult struct {
 	// opposed to a check that looked and could not settle it.
 	unchecked bool
 	// unassessed: the check answered, but its answer has no entry for this
-	// allegation (review_commit_missing_checks.go).
-	unassessed bool
+	// allegation. invalidCitation: its entry cites a location that does not
+	// exist. Either way the allegation is sent back for the one correction
+	// (review_commit_correction.go).
+	unassessed, invalidCitation bool
 	// stages are the stages behind this allegation's own bullet
 	// (rcRecordProposers), widened to its vote group by rcCountVotes.
 	stages []string
@@ -285,8 +287,8 @@ type rcDecisionResult struct {
 	Status   string          `json:"status"`
 	Reason   string          `json:"reason,omitempty"`
 	Evidence []rcCitationRef `json:"evidence,omitempty"`
-	// unassessed: the check's answer has no entry for this decision.
-	unassessed bool
+	// unassessed and invalidCitation are as on rcAllegationResult.
+	unassessed, invalidCitation bool
 }
 
 // rcChallengeResult is everything the challenge decided. Review is the text to
@@ -911,11 +913,11 @@ func (e rcCitationProblem) String() string {
 // check, a citation location is invalid, or a refutation is contradicted
 // (rcVerdictProblems), asks ONCE for a corrected resubmission within the
 // ORIGINAL deadline — reporting every problem at once, since there is only one
-// attempt. The corrected answer is validated in full, and a verdict it leaves
-// out is kept from the first answer; whatever is still missing or unresolvable
-// leaves its allegation unresolved. If the correction cannot be obtained
-// (deadline, provider error, malformed resubmission), the first answer is
-// published in its degraded form rather than withheld: the per-item verdicts
+// attempt. The corrected answer is validated in full, but changes only the
+// items that were sent back (rcApplyCorrection); whatever is still missing or
+// unresolvable leaves its allegation unresolved. If the correction cannot be
+// obtained (deadline, provider error, malformed resubmission), the first answer
+// is published in its degraded form rather than withheld: the per-item verdicts
 // that did validate are real, and the unresolved items say why they are
 // unresolved. Semantic uncertainty is never retried.
 func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, raw, callID string, issues, decisions []string, sources []rcSource) (*rcChallengeResult, error) {
@@ -964,10 +966,8 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 	if err != nil {
 		return degraded("corrected answer rejected: " + err.Error())
 	}
-	if restored := rcRestoreOmittedVerdicts(corrected, res); restored > 0 {
-		fmt.Fprintf(os.Stderr, "  challenge: the corrected answer left out %d verdict(s) the first answer gave; keeping them\n", restored)
-	}
-	if stillMissing := rcUnassessedAllegations(corrected); len(stillMissing) > 0 {
+	result := rcApplyCorrection(res, corrected, verdicts)
+	if stillMissing := rcUnassessedAllegations(result); len(stillMissing) > 0 {
 		fmt.Fprintf(os.Stderr, "  challenge: %d allegation(s) still have no check after the correction; they are unresolved\n", len(stillMissing))
 	}
 	if len(remaining) > 0 {
@@ -975,13 +975,13 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 		for _, p := range remaining {
 			still = append(still, p.String())
 		}
-		fmt.Fprintf(os.Stderr, "  challenge: %d citation(s) still invalid after the correction; the affected item(s) are unresolved:\n  %s\n", len(remaining), strings.Join(still, "\n  "))
+		fmt.Fprintf(os.Stderr, "  challenge: %d invalid citation(s) in the corrected answer:\n  %s\n", len(remaining), strings.Join(still, "\n  "))
 	}
-	if again := rcVerdictProblems(corrected, repo); len(again) > 0 {
+	if again := rcVerdictProblems(result, repo); len(again) > 0 {
 		fmt.Fprintf(os.Stderr, "  challenge: %d refutation(s) still contradicted after the correction; the affected item(s) are unresolved\n", len(again))
-		rcDemoteVerdicts(corrected, again)
+		rcDemoteVerdicts(result, again)
 	}
-	return corrected, nil
+	return result, nil
 }
 
 // rcRepairSubmission handles a submission rcValidateChallenge REJECTED — every
@@ -1210,7 +1210,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 		}
 		refs, bad := rcResolveEvidence(checkIndex+1, check.Evidence, sources)
 		problems = append(problems, bad...)
-		r := rcAllegationResult{ID: id + 1, Issue: check.Issue, Status: status, Reason: reason, Evidence: refs}
+		r := rcAllegationResult{ID: id + 1, Issue: check.Issue, Status: status, Reason: reason, Evidence: refs, invalidCitation: len(bad) > 0}
 		findingText, remedy := strings.TrimSpace(check.Finding), strings.TrimSpace(check.Remedy)
 		if len(bad) > 0 && status == rcStatusSupported {
 			// A verdict cannot rest on evidence that points nowhere. The item
@@ -1294,7 +1294,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 		}
 		refs, bad := rcResolveEvidence(len(answer.Checks)+decisionIndex+1, dc.Evidence, sources)
 		problems = append(problems, bad...)
-		dr := rcDecisionResult{ID: id + 1, Decision: dc.Decision, Status: status, Reason: strings.TrimSpace(dc.Reason), Evidence: refs}
+		dr := rcDecisionResult{ID: id + 1, Decision: dc.Decision, Status: status, Reason: strings.TrimSpace(dc.Reason), Evidence: refs, invalidCitation: len(bad) > 0}
 		if len(bad) > 0 && status != rcStatusUnresolved {
 			dr.Status, dr.Reason = rcStatusUnresolved, fmt.Sprintf("citation %d could not be resolved (%s); the verdict %q was not published on evidence that does not exist", bad[0].Citation, bad[0].Reason, status)
 		}

@@ -181,7 +181,7 @@ func TestReviewCitationCorrection(t *testing.T) {
 					t.Fatalf("a citation slip withheld the review: %+v %v", got, err)
 				}
 				// The supported finding is published in every outcome.
-				if !strings.Contains(got.Review, rcEscapeIssue) {
+				if got.Allegations[1].Status != rcStatusSupported || !strings.Contains(findingsSection(got.Review), "### "+rcEscapeIssue) {
 					t.Fatalf("supported finding lost: %s", got.Review)
 				}
 				switch outcome {
