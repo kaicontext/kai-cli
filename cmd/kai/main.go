@@ -5723,6 +5723,7 @@ CREATE TABLE IF NOT EXISTS edges (
 );
 
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst);
+CREATE INDEX IF NOT EXISTS edges_type_dst ON edges(type, dst);
 CREATE INDEX IF NOT EXISTS edges_at ON edges(at);
 
 -- Named references (aliases)
@@ -13010,6 +13011,7 @@ CREATE TABLE IF NOT EXISTS edges (
 );
 
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst);
+CREATE INDEX IF NOT EXISTS edges_type_dst ON edges(type, dst);
 CREATE INDEX IF NOT EXISTS edges_at ON edges(at);
 
 CREATE TABLE IF NOT EXISTS refs (
