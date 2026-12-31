@@ -62,6 +62,9 @@ func TestApplyDBSchemaCreatesNoRepeatedIndexes(t *testing.T) {
 }
 
 func TestInitCreatesNoRepeatedIndexes(t *testing.T) {
+	// With KAI_DIR set, the capture would take its lock in that folder, not in
+	// this test's, and write files there.
+	t.Setenv("KAI_DIR", "")
 	dir := initTestRepo(t, 1)
 	kaiPath := filepath.Join(dir, ".kai")
 	db := openGraphWithoutLinks(t, kaiPath)
