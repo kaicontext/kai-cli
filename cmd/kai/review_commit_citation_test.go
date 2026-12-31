@@ -181,13 +181,15 @@ func TestReviewCitationCorrection(t *testing.T) {
 					t.Fatalf("a citation slip withheld the review: %+v %v", got, err)
 				}
 				// The supported finding is published in every outcome.
-				if !strings.Contains(got.Review, rcEscapeIssue) {
+				if got.Allegations[1].Status != rcStatusSupported || !strings.Contains(findingsSection(got.Review), "### "+rcEscapeIssue) {
 					t.Fatalf("supported finding lost: %s", got.Review)
 				}
 				switch outcome {
-				case "corrected":
-					// Refuted with a valid citation: clean, complete review.
-					if got.Allegations[0].Status != rcStatusRefuted {
+				case "corrected", "missing-check":
+					// Refuted with a valid citation: clean, complete review. A
+					// correction that omits the other check still counts: that
+					// check's verdict is kept from the first answer.
+					if got.Allegations[0].Status != rcStatusRefuted || strings.Contains(got.Allegations[0].Reason, "could not be resolved") {
 						t.Fatalf("correction not applied: %+v", got.Allegations[0])
 					}
 				case "unverified":

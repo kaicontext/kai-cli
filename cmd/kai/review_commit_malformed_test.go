@@ -53,6 +53,9 @@ func TestReviewMalformedSubmissionRepaired(t *testing.T) {
 				if len(req.Tools) != 1 || req.Tools[0].Name != "submit_review" {
 					t.Error("correction gained tools")
 				}
+				if minItems, maxItems := rcChecksBounds(t, req); minItems != len(rcCDIssues) || maxItems != len(rcCDIssues) {
+					t.Errorf("correction asked for %d to %d checks, want exactly %d", minItems, maxItems, len(rcCDIssues))
+				}
 				feedback := req.Messages[len(req.Messages)-1].Parts[0].(message.TextContent).Text
 				if !strings.Contains(feedback, tc.wantFeedback) {
 					t.Errorf("feedback did not name the problem: %s", feedback)

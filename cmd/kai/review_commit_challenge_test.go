@@ -307,7 +307,7 @@ func TestReviewCitationIsExtractedBySystem(t *testing.T) {
 			t.Fatalf("row citation recorded as %q", ref.Coord)
 		}
 	}
-	schema := rcSubmitReviewToolInfo()
+	schema := rcSubmitReviewToolInfo(len(rcCDIssues))
 	if b, _ := json.Marshal(schema.Parameters); strings.Contains(string(b), `"quote"`) || !strings.Contains(string(b), `"line_start"`) {
 		t.Fatalf("schema still asks for quotes: %s", b)
 	}
@@ -551,8 +551,9 @@ func TestReviewChallengeSkippedCheckIsUnresolvedNotFatal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("one skipped check rejected the answer: %v", err)
 	}
-	if len(res.unassessed) != 1 || res.Allegations[1].Status != rcStatusUnresolved || res.Allegations[0].Status != rcStatusRefuted {
-		t.Fatalf("allegations = %+v (unassessed %v)", res.Allegations, res.unassessed)
+	unassessed := rcUnassessedAllegations(res)
+	if len(unassessed) != 1 || unassessed[0].ID != 2 || res.Allegations[1].Status != rcStatusUnresolved || res.Allegations[0].Status != rcStatusRefuted {
+		t.Fatalf("allegations = %+v (unassessed %+v)", res.Allegations, unassessed)
 	}
 }
 

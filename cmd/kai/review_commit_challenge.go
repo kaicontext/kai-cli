@@ -267,6 +267,11 @@ type rcAllegationResult struct {
 	// unchecked: the check never ran to a verdict (its batch failed), as
 	// opposed to a check that looked and could not settle it.
 	unchecked bool
+	// unassessed: the check answered, but its answer has no entry for this
+	// allegation. invalidCitation: its entry cites a location that does not
+	// exist. Either way the allegation is sent back for the one correction
+	// (review_commit_correction.go).
+	unassessed, invalidCitation bool
 	// stages are the stages behind this allegation's own bullet
 	// (rcRecordProposers), widened to its vote group by rcCountVotes.
 	stages []string
@@ -282,6 +287,8 @@ type rcDecisionResult struct {
 	Status   string          `json:"status"`
 	Reason   string          `json:"reason,omitempty"`
 	Evidence []rcCitationRef `json:"evidence,omitempty"`
+	// unassessed and invalidCitation are as on rcAllegationResult.
+	unassessed, invalidCitation bool
 }
 
 // rcChallengeResult is everything the challenge decided. Review is the text to
@@ -304,8 +311,6 @@ type rcChallengeResult struct {
 	scope, limitations []string
 	match              finding.Match
 	proposed           finding.Readiness
-	// unassessed holds the allegations (by index) the answer gave no check for.
-	unassessed map[int]bool
 }
 
 // unresolved lists what could not be settled, allegations first, for logs and
@@ -334,7 +339,11 @@ func (r *rcChallengeResult) rcEmpty() bool {
 	return r == nil || (len(r.Allegations) == 0 && len(r.Decisions) == 0)
 }
 
-func rcSubmitReviewToolInfo() tools.ToolInfo {
+// rcSubmitReviewToolInfo is the tool that ends the challenge. Its schema asks
+// for exactly issueCount checks, one per issue in the batch: without the bounds
+// a model sometimes submits none. Providers do not all enforce them, so
+// rcValidateOrRepair still looks for missing checks.
+func rcSubmitReviewToolInfo(issueCount int) tools.ToolInfo {
 	str := func() map[string]any { return map[string]any{"type": "string"} }
 	intg := func() map[string]any { return map[string]any{"type": "integer"} }
 	verdict := map[string]any{"type": "string", "enum": []string{"supported", "refuted", "unverified"}}
@@ -356,7 +365,7 @@ func rcSubmitReviewToolInfo() tools.ToolInfo {
 			"limitations":  map[string]any{"type": "array", "items": str()},
 			"intent_match": map[string]any{"type": "string", "enum": []string{"verified", "partial", "diverges"}},
 			"merge_ready":  intg(),
-			"checks":       map[string]any{"type": "array", "items": check},
+			"checks":       map[string]any{"type": "array", "items": check, "minItems": issueCount, "maxItems": issueCount},
 			"decisions":    map[string]any{"type": "array", "items": decision},
 		},
 		Required: []string{"intent_match", "merge_ready", "checks", "decisions"}}
@@ -622,13 +631,13 @@ func rcResponseText(resp provider.Response) string {
 
 // rcChallengeReview runs the publication gate and returns everything it
 // decided. A draft with no issues and no decisions has nothing to challenge and
-// is returned as is. Structural failures (a malformed answer, a missing check,
-// an invalid intent or readiness value) return an error and the caller
-// withholds the draft. An unresolved allegation or decision is NOT an error:
-// every supported finding is still published and the open item is listed
-// under "Could not verify". A citation whose location
-// does not exist gets ONE correction round; whatever is still unresolvable
-// afterwards makes its allegation unresolved — it never withholds the review.
+// is returned as is. Structural failures (a malformed answer, an invalid intent
+// or readiness value) return an error and the caller withholds the draft. An
+// unresolved allegation or decision is NOT an error: every supported finding is
+// still published and the open item is listed under "Could not verify". A
+// missing check, or a citation whose location does not exist, gets ONE
+// correction round; whatever is still missing or unresolvable afterwards makes
+// its allegation unresolved — it never withholds the review.
 func rcChallengeReview(ctx context.Context, prov provider.Provider, model, draft string, sources []rcSource, sandbox *rcShellSandbox) (*rcChallengeResult, error) {
 	return rcChallengeReviewWith(ctx, prov, model, draft, sources, nil, sandbox, nil)
 }
@@ -717,7 +726,8 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 		return nil, fmt.Errorf("challenge evidence exceeds %d bytes; refusing to discard evidence", rcEvidenceLimit)
 	}
 	msgs := []message.Message{{Role: message.RoleUser, Parts: []message.ContentPart{message.TextContent{Text: b.String()}}}}
-	available := []tools.ToolInfo{rcSubmitReviewToolInfo()}
+	submitReview := rcSubmitReviewToolInfo(len(issues))
+	available := []tools.ToolInfo{submitReview}
 	if sandbox != nil {
 		available = append(available, rcShellToolInfo())
 	}
@@ -845,7 +855,7 @@ func rcChallengeDraftOnce(ctx context.Context, prov provider.Provider, model, dr
 			return rcValidateOrRepair(ctx, prov, model, system, msgs, resp, rcResponseText(resp), "", issues, decisions, sources)
 		}
 		msgs = append(msgs, message.Message{Role: message.RoleAssistant, Parts: resp.Parts}, message.Message{Role: message.RoleUser, Parts: results})
-		available = []tools.ToolInfo{rcSubmitReviewToolInfo()}
+		available = []tools.ToolInfo{submitReview}
 		if sandbox != nil && experiments < rcMaxExperiments {
 			available = append(available, rcShellToolInfo())
 		}
@@ -899,15 +909,17 @@ func (e rcCitationProblem) String() string {
 	return fmt.Sprintf("check %d, citation %d, source %d (available 1..%d), lines %d-%d: %s", e.Item, e.Citation, e.Source, e.SourceCount, e.LineStart, e.LineEnd, e.Reason)
 }
 
-// rcValidateOrRepair validates the submission and, when any citation
-// location is invalid, asks ONCE for a corrected resubmission within the
-// ORIGINAL deadline — reporting every invalid citation at once, since there is
-// only one attempt. The corrected answer is validated in full; whatever is
-// still unresolvable degrades its allegation to unresolved. If the correction
-// cannot be obtained (deadline, provider error, malformed resubmission), the
-// first answer is published in its degraded form rather than withheld: the
-// per-item verdicts that did validate are real, and the unresolved items say
-// why they are unresolved. Semantic uncertainty is never retried.
+// rcValidateOrRepair validates the submission and, when an allegation has no
+// check, a citation location is invalid, or a refutation is contradicted
+// (rcVerdictProblems), asks ONCE for a corrected resubmission within the
+// ORIGINAL deadline — reporting every problem at once, since there is only one
+// attempt. The corrected answer is validated in full, but changes only the
+// items that were sent back (rcApplyCorrection); whatever is still missing or
+// unresolvable leaves its allegation unresolved. If the correction cannot be
+// obtained (deadline, provider error, malformed resubmission), the first answer
+// is published in its degraded form rather than withheld: the per-item verdicts
+// that did validate are real, and the unresolved items say why they are
+// unresolved. Semantic uncertainty is never retried.
 func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, raw, callID string, issues, decisions []string, sources []rcSource) (*rcChallengeResult, error) {
 	res, problems, err := rcValidateChallenge(raw, issues, decisions, sources)
 	if err != nil {
@@ -915,10 +927,14 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 	}
 	repo := rcRepoFrom(ctx)
 	verdicts := rcVerdictProblems(res, repo)
-	if len(problems) == 0 && len(verdicts) == 0 {
+	missing := rcUnassessedAllegations(res)
+	if len(problems) == 0 && len(verdicts) == 0 && len(missing) == 0 {
 		return res, nil
 	}
 	var lines []string
+	for _, allegation := range missing {
+		lines = append(lines, fmt.Sprintf("challenge check missing: issue %d: %s", allegation.ID, allegation.Issue))
+	}
 	for _, p := range problems {
 		lines = append(lines, "challenge citation invalid: "+p.String())
 	}
@@ -932,6 +948,9 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 		return res, nil
 	}
 	feedback := strings.Join(lines, "\n") + "\n"
+	if len(missing) > 0 {
+		feedback += "Add one check for EACH missing issue, its \"issue\" copied exactly from ISSUES TO CHECK. A missing check is no reason to change a verdict you already gave. "
+	}
 	if len(problems) > 0 {
 		feedback += "Correct ALL of these citations. Each source header says which coordinate it takes: a kai_view source is cited by the FILE line numbers printed in it and only within the file lines it returned; every other source by the ROW numbers printed at its left. The system copies the cited lines, so do not retype or paraphrase anything. Recheck every citation. "
 	}
@@ -939,7 +958,7 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 		feedback += "Reconsider each contradicted verdict on the evidence and make its verdict and reason agree. "
 	}
 	feedback += "Then resubmit the COMPLETE answer via submit_review. The original submitted answer is above. Do not treat this validation message as evidence about any allegation. If evidence cannot establish a verdict, mark it unverified rather than manufacturing support. All original checks still apply. No additional experiments or lookups are available. This is the only correction attempt."
-	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback)
+	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback, len(issues))
 	if resubErr != nil {
 		return degraded(resubErr.Error())
 	}
@@ -947,30 +966,22 @@ func rcValidateOrRepair(ctx context.Context, prov provider.Provider, model, syst
 	if err != nil {
 		return degraded("corrected answer rejected: " + err.Error())
 	}
-	dropped := 0
-	for i := range corrected.unassessed {
-		if !res.unassessed[i] {
-			dropped++
-		}
-	}
-	if dropped > 0 {
-		// A correction may not drop a check the first answer gave: that
-		// would throw its validated verdict away, so the first answer stands,
-		// degraded. Skipping one the first answer also skipped loses nothing.
-		return degraded(fmt.Sprintf("corrected answer dropped %d check(s) the first answer gave", dropped))
+	result := rcApplyCorrection(res, corrected, verdicts)
+	if stillMissing := rcUnassessedAllegations(result); len(stillMissing) > 0 {
+		fmt.Fprintf(os.Stderr, "  challenge: %d allegation(s) still have no check after the correction; they are unresolved\n", len(stillMissing))
 	}
 	if len(remaining) > 0 {
 		var still []string
 		for _, p := range remaining {
 			still = append(still, p.String())
 		}
-		fmt.Fprintf(os.Stderr, "  challenge: %d citation(s) still invalid after the correction; the affected item(s) are unresolved:\n  %s\n", len(remaining), strings.Join(still, "\n  "))
+		fmt.Fprintf(os.Stderr, "  challenge: %d invalid citation(s) in the corrected answer:\n  %s\n", len(remaining), strings.Join(still, "\n  "))
 	}
-	if again := rcVerdictProblems(corrected, repo); len(again) > 0 {
+	if again := rcVerdictProblems(result, repo); len(again) > 0 {
 		fmt.Fprintf(os.Stderr, "  challenge: %d refutation(s) still contradicted after the correction; the affected item(s) are unresolved\n", len(again))
-		rcDemoteVerdicts(corrected, again)
+		rcDemoteVerdicts(result, again)
 	}
-	return corrected, nil
+	return result, nil
 }
 
 // rcRepairSubmission handles a submission rcValidateChallenge REJECTED — every
@@ -1010,7 +1021,7 @@ func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, syst
 		"- every check and decision needs a non-empty \"reason\"; a supported check also needs a non-empty \"finding\";\n"+
 		"- a supported or refuted verdict needs at least one evidence citation.\n\n"+
 		"Your findings do not change — re-express the SAME assessment under these rules. Do not drop items to make it fit. Do not treat this rejection as evidence about any allegation. If evidence cannot establish a verdict, mark it unverified rather than manufacturing support. No additional experiments are available. This is the only correction attempt.", cause)
-	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback)
+	answer, resubErr := rcRequestResubmission(ctx, prov, model, system, msgs, failed, callID, feedback, len(issues))
 	if resubErr != nil {
 		fmt.Fprintf(os.Stderr, "  challenge: corrected resubmission not obtained (%v)\n", resubErr)
 		return nil, cause
@@ -1044,7 +1055,7 @@ func rcRepairSubmission(ctx context.Context, prov provider.Provider, model, syst
 // submit_review is the only tool offered: the correction turn re-expresses an
 // answer the model has already reached, and a new experiment at this point
 // would add a source the original submission could not have cited.
-func rcRequestResubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID, feedback string) (string, error) {
+func rcRequestResubmission(ctx context.Context, prov provider.Provider, model, system string, msgs []message.Message, failed provider.Response, callID, feedback string, issueCount int) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -1058,7 +1069,7 @@ func rcRequestResubmission(ctx context.Context, prov provider.Provider, model, s
 	// "correction call: context deadline exceeded" under the constraint.
 	// rcRequestResubmission accepts a plain-JSON reply, so the repair does
 	// not depend on a tool call to work.
-	resp, sendErr := rcSend(ctx, prov, provider.Request{Model: model, System: system, Messages: retryMsgs, Tools: []tools.ToolInfo{rcSubmitReviewToolInfo()}, MaxTokens: rcChallengeMaxTokens, ReasoningEffort: rcGateEffort(ctx)})
+	resp, sendErr := rcSend(ctx, prov, provider.Request{Model: model, System: system, Messages: retryMsgs, Tools: []tools.ToolInfo{rcSubmitReviewToolInfo(issueCount)}, MaxTokens: rcChallengeMaxTokens, ReasoningEffort: rcGateEffort(ctx)})
 	if sendErr != nil {
 		return "", fmt.Errorf("correction call: %w", sendErr)
 	}
@@ -1116,9 +1127,9 @@ func rcResolveEvidence(item int, evidence []rcCheckEvidence, sources []rcSource)
 // per-item results and the review assembled from them.
 //
 // Structural failures fail closed and withhold the draft, as before: malformed
-// JSON, an unknown or duplicated issue, a check without reasoning, a missing
-// check, an unknown verdict, a supported or refuted verdict with no evidence,
-// or an invalid intent/readiness value.
+// JSON, an unknown or duplicated issue, a check without reasoning, an unknown
+// verdict, a supported or refuted verdict with no evidence, or an invalid
+// intent/readiness value.
 //
 // A citation whose LOCATION does not exist in its source's declared
 // coordinates is reported (so one correction can be requested) and makes its
@@ -1128,8 +1139,8 @@ func rcResolveEvidence(item int, evidence []rcCheckEvidence, sources []rcSource)
 // What is NOT a failure any more: an "unverified" item. It becomes unresolved,
 // is listed with its reason and without repair advice, and marks the review
 // incomplete — while every independently supported finding is still published.
-// A supported check with no finding text, and a draft decision the challenger
-// did not assess, degrade the same way instead of sinking the whole review.
+// An allegation or a draft decision the challenger did not assess degrades the
+// same way instead of sinking the whole review.
 func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []rcSource) (*rcChallengeResult, []rcCitationProblem, error) {
 	var answer rcChallengeAnswer
 	var problems []rcCitationProblem
@@ -1199,7 +1210,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 		}
 		refs, bad := rcResolveEvidence(checkIndex+1, check.Evidence, sources)
 		problems = append(problems, bad...)
-		r := rcAllegationResult{ID: id + 1, Issue: check.Issue, Status: status, Reason: reason, Evidence: refs}
+		r := rcAllegationResult{ID: id + 1, Issue: check.Issue, Status: status, Reason: reason, Evidence: refs, invalidCitation: len(bad) > 0}
 		findingText, remedy := strings.TrimSpace(check.Finding), strings.TrimSpace(check.Remedy)
 		if len(bad) > 0 && status == rcStatusSupported {
 			// A verdict cannot rest on evidence that points nowhere. The item
@@ -1240,12 +1251,11 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 	}
 	// An allegation the answer skipped is unresolved, not a reason to reject
 	// every verdict the answer did give: one skipped check used to fail its
-	// whole batch (openai/gpt-5.4-mini, 2026-09-28).
-	unassessed := map[int]bool{}
+	// whole batch (openai/gpt-5.4-mini, 2026-09-28). rcValidateOrRepair asks
+	// for its check once before that stands.
 	for i, issue := range issues {
 		if !seen[i] {
-			unassessed[i] = true
-			results[i] = rcAllegationResult{ID: i + 1, Issue: issue, Status: rcStatusUnresolved, Reason: "the challenge did not assess this allegation"}
+			results[i] = rcAllegationResult{ID: i + 1, Issue: issue, Status: rcStatusUnresolved, Reason: "the challenge did not assess this allegation", unassessed: true}
 		}
 	}
 
@@ -1258,7 +1268,7 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 	}
 	dresults := make([]rcDecisionResult, len(draftDecisions))
 	for i, d := range draftDecisions {
-		dresults[i] = rcDecisionResult{ID: i + 1, Decision: d, Status: rcStatusUnresolved, Reason: "the challenge did not assess this decision"}
+		dresults[i] = rcDecisionResult{ID: i + 1, Decision: d, Status: rcStatusUnresolved, Reason: "the challenge did not assess this decision", unassessed: true}
 	}
 	dseen := map[string]bool{}
 	for decisionIndex, dc := range answer.Decisions {
@@ -1284,14 +1294,14 @@ func rcValidateChallenge(raw string, issues, draftDecisions []string, sources []
 		}
 		refs, bad := rcResolveEvidence(len(answer.Checks)+decisionIndex+1, dc.Evidence, sources)
 		problems = append(problems, bad...)
-		dr := rcDecisionResult{ID: id + 1, Decision: dc.Decision, Status: status, Reason: strings.TrimSpace(dc.Reason), Evidence: refs}
+		dr := rcDecisionResult{ID: id + 1, Decision: dc.Decision, Status: status, Reason: strings.TrimSpace(dc.Reason), Evidence: refs, invalidCitation: len(bad) > 0}
 		if len(bad) > 0 && status != rcStatusUnresolved {
 			dr.Status, dr.Reason = rcStatusUnresolved, fmt.Sprintf("citation %d could not be resolved (%s); the verdict %q was not published on evidence that does not exist", bad[0].Citation, bad[0].Reason, status)
 		}
 		dresults[id] = dr
 	}
 
-	res := &rcChallengeResult{Allegations: results, Decisions: dresults, unassessed: unassessed}
+	res := &rcChallengeResult{Allegations: results, Decisions: dresults}
 	supported, refuted, unresolved := rcCountAllegations(results)
 	keptDecisions, unresolvedDecisions := 0, 0
 	for _, d := range dresults {
