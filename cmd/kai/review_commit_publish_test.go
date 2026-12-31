@@ -38,6 +38,27 @@ func TestMergeBatchesRenumbersDuplicates(t *testing.T) {
 	}
 }
 
+// Issues are numbered from 1, so any other number names no issue of the batch.
+func TestDuplicateTargetReadsIssueNumbers(t *testing.T) {
+	const issueCount = 3
+	for _, tc := range []struct {
+		reason    string
+		wantIndex int
+		wantOK    bool
+	}{
+		{"Duplicate of issue 1", 0, true},
+		{"Duplicate of issue [3] (same check)", 2, true},
+		{"Duplicate of issue 0", 0, false},
+		{"Duplicate of issue 4", 0, false},
+		{"Duplicate of issue 99999999999999999999", 0, false},
+		{"Not a duplicate of issue 1", 0, false},
+	} {
+		if index, ok := rcDuplicateTarget(tc.reason, issueCount); index != tc.wantIndex || ok != tc.wantOK {
+			t.Errorf("rcDuplicateTarget(%q) = %d, %v; want %d, %v", tc.reason, index, ok, tc.wantIndex, tc.wantOK)
+		}
+	}
+}
+
 func gateFixture() *rcChallengeResult {
 	return &rcChallengeResult{match: finding.MatchPartial, proposed: finding.ReadinessSmallFixes, Allegations: []rcAllegationResult{
 		{ID: 1, Issue: "a.go:11 — raised three times", Status: rcStatusSupported},

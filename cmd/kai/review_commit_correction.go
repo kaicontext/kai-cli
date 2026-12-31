@@ -63,6 +63,40 @@ func rcSentBackAllegations(original, corrected *rcChallengeResult, contradicted 
 	return sentBack
 }
 
+// rcReopenRepeatsOfUnchecked leaves unresolved each allegation the correction
+// refuted only as a repeat of an issue it gave no check for. That refutation
+// clears a defect on the word of an issue nobody settled in the same answer:
+// the first answer may have refuted issue N for its own reasons, or as a repeat
+// of this very allegation. A repeat of a confirmed defect stays refuted.
+func rcReopenRepeatsOfUnchecked(result, corrected *rcChallengeResult, sentBack []bool) {
+	for i, allegation := range corrected.Allegations {
+		target, isRepeat := rcDuplicateTarget(allegation.Reason, len(corrected.Allegations))
+		if !isRepeat || !sentBack[i] || allegation.Status != rcStatusRefuted {
+			continue
+		}
+		if corrected.Allegations[target].unassessed && result.Allegations[target].Status != rcStatusSupported {
+			result.Allegations[i].Status = rcStatusUnresolved
+			result.Allegations[i].Reason = "the correction called this a repeat of an issue it did not check: " + allegation.Reason
+		}
+	}
+}
+
+// rcAnswersWithChecks is the answers that checked at least one allegation, or
+// all of them when none did. An answer without checks has no findings behind
+// its intent and readiness, so they must not outweigh an answer that has.
+func rcAnswersWithChecks(answers ...*rcChallengeResult) []*rcChallengeResult {
+	var withChecks []*rcChallengeResult
+	for _, answer := range answers {
+		if len(rcUnassessedAllegations(answer)) < len(answer.Allegations) {
+			withChecks = append(withChecks, answer)
+		}
+	}
+	if len(withChecks) == 0 {
+		return answers
+	}
+	return withChecks
+}
+
 // rcApplyCorrection is the original answer's result with the corrected answer's
 // verdicts on the items that were sent back (rcSentBackAllegations; a decision
 // is sent back when it has no entry or an invalid citation). Both results must
@@ -75,15 +109,20 @@ func rcSentBackAllegations(original, corrected *rcChallengeResult, contradicted 
 //
 // The result rests on both answers, so like merged batches (rcMergeBatches) it
 // covers what either one covered and takes the less favourable intent and
-// readiness.
+// readiness, except from an answer without checks (rcAnswersWithChecks).
 func rcApplyCorrection(original, corrected *rcChallengeResult, contradicted []rcVerdictProblem) *rcChallengeResult {
+	judging := rcAnswersWithChecks(original, corrected)
+	readiness := judging[0].proposed
+	for _, answer := range judging {
+		readiness = min(readiness, answer.proposed)
+	}
 	result := &rcChallengeResult{
 		Allegations: slices.Clone(original.Allegations),
 		Decisions:   slices.Clone(original.Decisions),
 		scope:       rcUnionStrings(original.scope, corrected.scope),
 		limitations: rcUnionStrings(original.limitations, corrected.limitations),
-		match:       rcWorstMatch([]*rcChallengeResult{original, corrected}),
-		proposed:    min(original.proposed, corrected.proposed),
+		match:       rcWorstMatch(judging),
+		proposed:    readiness,
 	}
 	sentBackAllegations := rcSentBackAllegations(original, corrected, contradicted)
 	for i, allegation := range corrected.Allegations {
@@ -94,6 +133,7 @@ func rcApplyCorrection(original, corrected *rcChallengeResult, contradicted []rc
 			fmt.Fprintf(os.Stderr, "  challenge: the first answer's verdict stands, %s — %s\n", first.Status, first.Issue)
 		}
 	}
+	rcReopenRepeatsOfUnchecked(result, corrected, sentBackAllegations)
 	for i, decision := range corrected.Decisions {
 		first := original.Decisions[i]
 		sentBack := first.unassessed || first.invalidCitation

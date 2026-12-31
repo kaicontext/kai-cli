@@ -90,6 +90,9 @@ func TestMissingChecksAreRequestedOnce(t *testing.T) {
 			if got := strings.Count(feedback, "challenge check missing"); got != len(tc.wantMissing) {
 				t.Errorf("feedback names %d missing checks, want %d:\n%s", got, len(tc.wantMissing), feedback)
 			}
+			if !strings.Contains(feedback, "A missing check is no reason to change a verdict you already gave.") {
+				t.Errorf("feedback does not say to keep the verdicts already given:\n%s", feedback)
+			}
 			for _, issue := range tc.wantMissing {
 				if !strings.Contains(feedback, issue) {
 					t.Errorf("feedback does not name the missing issue %q:\n%s", issue, feedback)
@@ -263,6 +266,26 @@ func TestCorrectionSettlesDuplicatesTogether(t *testing.T) {
 			first: []rcAllegationResult{missing, supported, duplicateOf(2)}, second: []rcAllegationResult{refuted, supported, supported},
 			wantFromSecond: []bool{true, false, false}, wantPublishable: 2,
 		},
+		{
+			name:  "a refutation that was not sent back, now called a repeat of an unchecked issue",
+			first: []rcAllegationResult{missing, refuted, refuted}, second: []rcAllegationResult{supported, duplicateOf(3), missing},
+			wantFromSecond: []bool{true, false, false}, wantPublishable: 1,
+		},
+		{
+			name:  "a confirmed issue whose reason names an unchecked one",
+			first: []rcAllegationResult{missing, refuted}, second: []rcAllegationResult{{Status: rcStatusSupported, Reason: duplicateOf(2).Reason}, missing},
+			wantFromSecond: []bool{true, false}, wantPublishable: 1,
+		},
+		{
+			name:  "a repeat of an issue the correction also refuted",
+			first: []rcAllegationResult{missing, refuted, supported}, second: []rcAllegationResult{duplicateOf(2), refuted, supported},
+			wantFromSecond: []bool{true, true, false}, wantPublishable: 3,
+		},
+		{
+			name:  "the correction confirms the issue and leaves out its duplicate",
+			first: []rcAllegationResult{missing, duplicateOf(1)}, second: []rcAllegationResult{supported, missing},
+			wantFromSecond: []bool{true, false}, wantPublishable: 1,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &rcChallengeResult{Allegations: tc.first, match: finding.MatchPartial, proposed: 3}
@@ -279,6 +302,49 @@ func TestCorrectionSettlesDuplicatesTogether(t *testing.T) {
 			}
 			if got := result.Allegations[tc.wantPublishable-1].Status; got != rcStatusSupported {
 				t.Errorf("the defect was lost: issue %d is %s", tc.wantPublishable, got)
+			}
+		})
+	}
+}
+
+// A correction cannot clear an issue as a repeat of one it did not check. The
+// issue stays listed as open, which also caps the readiness, unless the first
+// answer confirmed the issue it repeats.
+func TestCorrectionKeepsRepeatsOfUncheckedIssuesOpen(t *testing.T) {
+	checks := rcCDChecks().Checks
+	refutedAs := func(check rcIssueCheck, reason string) rcIssueCheck {
+		check.Verdict, check.Reason = "refuted", reason
+		return check
+	}
+	for _, tc := range []struct {
+		name          string
+		firstOnIssue2 rcIssueCheck
+		wantStatus    string
+		wantReadiness finding.Readiness
+	}{
+		{"issue 2 was refuted as a repeat of issue 1", refutedAs(checks[1], "Duplicate of issue 1: the same quoting."), rcStatusUnresolved, 4},
+		{"issue 2 was refuted for its own reason", refutedAs(checks[1], "The caller only passes literal paths."), rcStatusUnresolved, 4},
+		{"issue 2 was confirmed", checks[1], rcStatusRefuted, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, second := rcAnswerWithDecision(), rcAnswerWithDecision()
+			for _, answer := range []*rcChallengeAnswer{&first, &second} {
+				answer.IntentMatch, answer.MergeReady = "verified", 5
+				answer.Decisions[0].Verdict = "refuted" // an open decision would cap the readiness too
+			}
+			first.Checks = []rcIssueCheck{tc.firstOnIssue2}
+			second.Checks = []rcIssueCheck{refutedAs(checks[0], "Duplicate of issue 2: the same quoting.")}
+
+			result := rcReviewWithCorrection(t, first, second)
+			if repeat := result.Allegations[0]; repeat.Status != tc.wantStatus {
+				t.Errorf("the repeat is %s (%s), want %s", repeat.Status, repeat.Reason, tc.wantStatus)
+			}
+			listedOpen := strings.Contains(couldNotVerifySection(result.Review), rcCDIssues[0])
+			if wantOpen := tc.wantStatus == rcStatusUnresolved; listedOpen != wantOpen {
+				t.Errorf("listed as open = %v, want %v:\n%s", listedOpen, wantOpen, result.Review)
+			}
+			if _, _, _, _, readiness, _ := rcParseReviewOutput(result.Review); readiness != tc.wantReadiness {
+				t.Errorf("readiness = %d, want %d", readiness, tc.wantReadiness)
 			}
 		})
 	}
@@ -321,6 +387,43 @@ func TestCorrectionCombinesCoverageAndVerdict(t *testing.T) {
 				if !strings.Contains(result.Review, want) {
 					t.Errorf("the review does not say %q:\n%s", want, result.Review)
 				}
+			}
+		})
+	}
+}
+
+// An answer without checks has nothing behind its intent and readiness, so they
+// count only when the other answer has no checks either. What it says it did
+// not cover is still reported.
+func TestCorrectionIgnoresTheVerdictOfAnAnswerWithoutChecks(t *testing.T) {
+	const limitation = "did not open the PTY backend"
+	answerWith := func(checkCount int, match string, readiness int) rcChallengeAnswer {
+		answer := rcAnswerWithDecision()
+		answer.Checks = answer.Checks[:checkCount]
+		answer.IntentMatch, answer.MergeReady = match, readiness
+		if checkCount == 0 {
+			answer.Limitations = []string{limitation}
+		}
+		return answer
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second rcChallengeAnswer
+		wantMatch     finding.Match
+		wantReadiness finding.Readiness
+	}{
+		{"no checks, then all", answerWith(0, "diverges", 1), answerWith(2, "partial", 3), finding.MatchPartial, 3},
+		{"one check, then none", answerWith(1, "partial", 3), answerWith(0, "diverges", 1), finding.MatchPartial, 3},
+		{"no checks twice, the first less favourable", answerWith(0, "diverges", 1), answerWith(0, "partial", 3), finding.MatchDiverges, 1},
+		{"no checks twice, the second less favourable", answerWith(0, "partial", 3), answerWith(0, "diverges", 1), finding.MatchDiverges, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := rcReviewWithCorrection(t, tc.first, tc.second)
+			if result.match != tc.wantMatch || result.proposed != tc.wantReadiness {
+				t.Errorf("intent %s, readiness %d; want %s, %d", result.match, result.proposed, tc.wantMatch, tc.wantReadiness)
+			}
+			if !strings.Contains(result.Review, "## Limitations\n- "+limitation+"\n") {
+				t.Errorf("the review does not say what the answer without checks left uncovered:\n%s", result.Review)
 			}
 		})
 	}
