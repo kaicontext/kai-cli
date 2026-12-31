@@ -5722,9 +5722,8 @@ CREATE TABLE IF NOT EXISTS edges (
   PRIMARY KEY (src, type, dst, at)
 );
 
-CREATE INDEX IF NOT EXISTS edges_src ON edges(src);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst);
-CREATE INDEX IF NOT EXISTS edges_type ON edges(type);
+CREATE INDEX IF NOT EXISTS edges_type_dst ON edges(type, dst);
 CREATE INDEX IF NOT EXISTS edges_at ON edges(at);
 
 -- Named references (aliases)
@@ -13011,9 +13010,8 @@ CREATE TABLE IF NOT EXISTS edges (
   PRIMARY KEY (src, type, dst, at)
 );
 
-CREATE INDEX IF NOT EXISTS edges_src ON edges(src);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst);
-CREATE INDEX IF NOT EXISTS edges_type ON edges(type);
+CREATE INDEX IF NOT EXISTS edges_type_dst ON edges(type, dst);
 CREATE INDEX IF NOT EXISTS edges_at ON edges(at);
 
 CREATE TABLE IF NOT EXISTS refs (
