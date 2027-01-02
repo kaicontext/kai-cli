@@ -2,15 +2,20 @@
   <img src="kai.webp" alt="Kai Logo" width="400">
 </p>
 
-# Kai
+# Kai by KaiContext
 
-**Semantic infrastructure for code change.**
+**AI code review for GitHub pull requests, and the `kai` command line.**
+
+Kai is built by KaiContext, Inc. at [kaicontext.com](https://kaicontext.com/).
+It is unrelated to other tools called Kai. To get reviews on your pull requests,
+[install the Kai GitHub App](https://docs.kaicontext.com/help/reviews/first-review.html).
+This repository is the source of the `kai` CLI.
 
 Kai understands what code *means* — functions, dependencies, behavior impact —
 not just which lines changed. This semantic graph powers precise CI,
 context-aware IDEs, and verifiable AI coding agents.
 
-[atlas.kaicontext.com](https://atlas.kaicontext.com) · [Docs](https://docs.kaicontext.com) · [Contact](https://kaicontext.com/contact/)
+[kaicontext.com](https://kaicontext.com/) · [atlas.kaicontext.com](https://atlas.kaicontext.com) · [Docs](https://docs.kaicontext.com) · [Contact](https://kaicontext.com/contact/)
 
 ---
 
@@ -171,7 +176,7 @@ kai code
 
 Run `kai auth status` to see which provider is active and whether kailab sync is connected.
 
-→ Full reference, troubleshooting, and per-provider model recommendations: [docs.kaicontext.com/bring-your-own-model](https://docs.kaicontext.com/bring-your-own-model)
+→ Full reference, troubleshooting, and per-provider model recommendations: [docs.kaicontext.com/bring-your-own-model](https://docs.kaicontext.com/bring-your-own-model.html)
 
 ---
 
