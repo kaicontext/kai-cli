@@ -176,7 +176,7 @@ kai code
 
 Run `kai auth status` to see which provider is active and whether kailab sync is connected.
 
-→ Full reference, troubleshooting, and per-provider model recommendations: [docs.kaicontext.com/bring-your-own-model](https://docs.kaicontext.com/bring-your-own-model)
+→ Full reference, troubleshooting, and per-provider model recommendations: [docs.kaicontext.com/bring-your-own-model](https://docs.kaicontext.com/bring-your-own-model.html)
 
 ---
 
